@@ -45,10 +45,9 @@ const TURN_SECONDS = 60;
  */
 function useCardPreload() {
   useEffect(() => {
-    const suits = ['clubs', 'diamonds', 'hearts', 'spades'];
     const ranks = ['ace', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'jack', 'queen', 'king'];
     const preload = (src) => { const img = new Image(); img.src = src; };
-    suits.forEach((s) => ranks.forEach((r) => preload(`/SVG-cards-1.3/${r}_of_${s}.svg`)));
+    SUIT_ORDER.forEach((s) => ranks.forEach((r) => preload(`/SVG-cards-1.3/${r}_of_${s}.svg`)));
     preload('/SVG-cards-1.3/red_joker.svg');
     preload('/SVG-cards-1.3/black_joker.svg');
     preload('/Card_back.svg');
@@ -64,9 +63,12 @@ function useCardPreload() {
  * @param {object} props.room - The room (`game:joined` / `game:update`).
  * @param {object} props.gameState - This player's view of the game.
  * @param {number} props.userId - The logged-in user's id.
+ * @param {object} props.playerNames - Names by player id.
  * @returns {object} The table.
  */
-export function GameBoard({ room, gameState: gs, userId }) {
+export function GameBoard({
+  room, gameState: gs, userId, playerNames,
+}) {
   useCardPreload();
 
   const [actionError, setActionError] = useState('');
@@ -77,9 +79,14 @@ export function GameBoard({ room, gameState: gs, userId }) {
   const [jokerSwapTarget, setJokerSwapTarget] = useState(null);
   const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
 
-  // Counted from the server's turn start time, so every player sees the same countdown.
+  const myId = String(userId);
+  const currentPlayerId = String(gs.players[gs.turnIndex]);
+  const isMyTurn = currentPlayerId === myId;
+
+  // Counted from the server's turn start time; only shown (and so only ticking)
+  // on the player's own turn.
   useEffect(() => {
-    if (!gs.turnTimerStartedAt) return undefined;
+    if (!isMyTurn || !gs.turnTimerStartedAt) return undefined;
     const update = () => {
       const elapsed = (Date.now() - gs.turnTimerStartedAt) / 1000;
       setTimeLeft(Math.max(0, Math.ceil(TURN_SECONDS - elapsed)));
@@ -87,17 +94,9 @@ export function GameBoard({ room, gameState: gs, userId }) {
     update();
     const id = setInterval(update, 500);
     return () => clearInterval(id);
-  }, [gs.turnTimerStartedAt]);
-
-  const myId = String(userId);
-  const currentPlayerId = String(gs.players[gs.turnIndex]);
-  const isMyTurn = currentPlayerId === myId;
+  }, [isMyTurn, gs.turnTimerStartedAt]);
   const myHand = gs.hands[myId] ?? [];
-  const topDiscard = gs.discardTop ?? null;
-
-  const playerNames = Object.fromEntries(
-    room.players.map((p) => [String(p.id), p.name]),
-  );
+  const topDiscard = gs.discardTop;
 
   const playerAvatars = Object.fromEntries(
     room.players.map((p) => [String(p.id), p.avatarURL ?? null]),
@@ -105,7 +104,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
 
   // Cserelap rules: it can be drawn (as the last card for handolás) until the
   // player's first meld, and swapped only in the first draw round after dealing.
-  const canDrawSwapCard = !!gs.swapCard && !gs.hasFirstMeld?.[myId];
+  const canDrawSwapCard = !!gs.swapCard && !gs.hasFirstMeld[myId];
   const canExchangeSwapCard = canDrawSwapCard && gs.isFirstTurn;
 
   const opponents = gs.players.filter((id) => String(id) !== myId);
@@ -214,7 +213,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
 
   function handleJokerClick(meldId, jokerId) {
     if (!isMyTurn || gs.phase !== 'discard') return;
-    if (!gs.hasFirstMeld?.[myId]) return;
+    if (!gs.hasFirstMeld[myId]) return;
     setTargetMeldId(null);
     setJokerSwapTarget((prev) => (
       prev?.meldId === meldId && prev?.jokerId === jokerId
@@ -256,7 +255,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
     if (gs.swappedJoker) return 'Használd fel a megszerzett dzsókert (tedd le kombinációba)';
     if (gs.discardDrawnCard) return 'Használd fel a dobóhalomból felvett lapot, majd dobj el egyet';
     if (gs.swapCardDrawn) return 'Fejezd be a handolást (rakd le a lapjaid), vagy vonj vissza';
-    if (gs.goOutFromHandBid?.[myId]) return 'Handolás: szúrj be minden szükséges lapot, majd dobj el az utolsót';
+    if (gs.goOutFromHandBid[myId]) return 'Handolás: szúrj be minden szükséges lapot, majd dobj el az utolsót';
     if (gs.firstMeldTurnPlayer === myId) return 'Leraktad az első kombinációd — jelezd a handolást, vagy dobj el egy lapot';
     if (canExchangeSwapCard) return 'Rakj le kombinációkat, cseréld a cserelapot, szúrj, vagy dobj el egy lapot';
     return 'Rakj le kombinációkat, szúrj, vagy dobj el egy lapot';
@@ -291,9 +290,8 @@ export function GameBoard({ room, gameState: gs, userId }) {
       <div className="gb-opponents">
         {opponents.map((id) => {
           const strId = String(id);
-          const handData = gs.hands[strId];
-          // Opponents' hands arrive as { count }, a full hand would be an array.
-          const count = handData?.count ?? handData?.length ?? 0;
+          // Opponents' hands arrive only as { count }.
+          const { count } = gs.hands[strId];
           const isActive = strId === currentPlayerId;
           const hasSurrendered = surrendered.includes(strId);
 
@@ -311,7 +309,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
               )}
               <div className="gb-opponent-name">
                 {playerNames[strId] ?? 'Törölt játékos'}
-                {gs.hasFirstMeld?.[strId] && (
+                {gs.hasFirstMeld[strId] && (
                   <Badge bg="success" style={{ fontSize: '0.6rem' }}>✓</Badge>
                 )}
                 {hasSurrendered && (
@@ -416,7 +414,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
                       selected={isJokerTarget}
                       onClick={
                         card.rank === 'Joker' && isMyTurn
-                          && gs.phase === 'discard' && gs.hasFirstMeld?.[myId]
+                          && gs.phase === 'discard' && gs.hasFirstMeld[myId]
                           ? (e) => { e.stopPropagation(); handleJokerClick(meld.id, card.id); }
                           : undefined
                       }
@@ -443,7 +441,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
             </div>
           )}
 
-          {!gs.hasFirstMeld?.[myId]
+          {!gs.hasFirstMeld[myId]
             && selectedCards.size >= 3
             && targetMeldId === null
             && jokerSwapTarget === null && (
@@ -499,12 +497,12 @@ export function GameBoard({ room, gameState: gs, userId }) {
             </Button>
           )}
 
-          {gs.firstMeldTurnPlayer === myId && !gs.goOutFromHandBid?.[myId] && (
+          {gs.firstMeldTurnPlayer === myId && !gs.goOutFromHandBid[myId] && (
             <Button variant="outline-primary" size="sm" onClick={handleGoOutFromHandBid}>
               Handolás befejezés
             </Button>
           )}
-          {gs.goOutFromHandBid?.[myId] && (
+          {gs.goOutFromHandBid[myId] && (
             <Button variant="primary" size="sm" onClick={handleGoOutFromHandBid}>
               Kéz visszavonás
             </Button>
@@ -530,7 +528,7 @@ export function GameBoard({ room, gameState: gs, userId }) {
       <div className="gb-hand-wrap">
         <div className="gb-hand-label">
           Kezed ({myHand.length} lap)
-          {gs.hasFirstMeld?.[myId]
+          {gs.hasFirstMeld[myId]
             ? <Badge bg="success" className="ms-2">Minimum teljesítve</Badge>
             : <Badge bg="warning" text="dark" className="ms-2">Min. 51 pont</Badge>}
           <ButtonGroup size="sm" className="gb-sort-buttons ms-auto">

@@ -20,21 +20,19 @@ import { Admin } from './admin/Admin';
  */
 function App() {
   return (
-    <>
-      <BrowserRouter>
-        <Routes>
-          <Route index element={<Menu />} />
-          <Route path="Register" element={<Register />} />
-          <Route path="Login" element={<Login />} />
-          <Route path="Leaderboard" element={<ProtectedRoute><LeaderBoard /></ProtectedRoute>} />
-          <Route path="Games" element={<ProtectedRoute><Games /></ProtectedRoute>} />
-          <Route path="Game/:id" element={<ProtectedRoute><Game /></ProtectedRoute>} />
-          <Route path="Profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
-          <Route path="Admin" element={<AdminRoute><Admin /></AdminRoute>} />
-          <Route path="*" element={<Navigate to='/' />} />
-        </Routes>
-      </BrowserRouter>
-    </>
+    <BrowserRouter>
+      <Routes>
+        <Route index element={<Menu />} />
+        <Route path="Register" element={<Register />} />
+        <Route path="Login" element={<Login />} />
+        <Route path="Leaderboard" element={<ProtectedRoute><LeaderBoard /></ProtectedRoute>} />
+        <Route path="Games" element={<ProtectedRoute><Games /></ProtectedRoute>} />
+        <Route path="Game/:id" element={<ProtectedRoute><Game /></ProtectedRoute>} />
+        <Route path="Profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+        <Route path="Admin" element={<AdminRoute><Admin /></AdminRoute>} />
+        <Route path="*" element={<Navigate to='/' />} />
+      </Routes>
+    </BrowserRouter>
   );
 }
 

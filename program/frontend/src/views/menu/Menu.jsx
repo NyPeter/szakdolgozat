@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Button, Container } from 'react-bootstrap';
+import { Link } from 'react-router';
 import axios from 'axios';
+import { disconnectSocket } from '../../socket';
 import './Menu.css';
 
 const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
@@ -11,7 +13,7 @@ const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
  * @returns {object} The menu page.
  */
 export const Menu = () => {
-  const token = localStorage.getItem('accessToken');
+  const [token, setToken] = useState(() => localStorage.getItem('accessToken'));
   const isLoggedIn = !!token;
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -25,7 +27,9 @@ export const Menu = () => {
 
   const logOut = () => {
     localStorage.removeItem('accessToken');
-    window.location.reload();
+    disconnectSocket();
+    setToken(null);
+    setIsAdmin(false);
   };
 
   return (
@@ -34,27 +38,27 @@ export const Menu = () => {
 
       {!isLoggedIn && (
         <>
-          <Button variant="success" href="/Login" className="menu-button">
+          <Button as={Link} to="/Login" variant="success" className="menu-button">
             Belépés
           </Button>
-          <Button variant="success" href="/Register" className="menu-button">
+          <Button as={Link} to="/Register" variant="success" className="menu-button">
             Regisztráció
           </Button>
         </>
       )}
       {isLoggedIn && (
         <>
-          <Button variant="success" href="/Games" className="menu-button">
+          <Button as={Link} to="/Games" variant="success" className="menu-button">
             Szobák
           </Button>
-          <Button variant="success" href="/LeaderBoard" className="menu-button">
+          <Button as={Link} to="/LeaderBoard" variant="success" className="menu-button">
             Ranglista
           </Button>
-          <Button variant="success" href="/Profile" className="menu-button">
+          <Button as={Link} to="/Profile" variant="success" className="menu-button">
             Profil
           </Button>
           {isAdmin && (
-            <Button variant="outline-warning" href="/Admin" className="menu-button">
+            <Button as={Link} to="/Admin" variant="outline-warning" className="menu-button">
               Admin
             </Button>
           )}

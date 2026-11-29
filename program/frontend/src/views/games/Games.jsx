@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import {
   Alert, Button, Container, Table, Spinner,
 } from 'react-bootstrap';
@@ -72,7 +72,7 @@ export const Games = () => {
   return (
     <Container fluid className="games-container">
       <div className="games-header">
-        <Button variant="secondary" href="/" className="games-back-btn">
+        <Button as={Link} to="/" variant="secondary" className="games-back-btn">
           Vissza a Menübe
         </Button>
 

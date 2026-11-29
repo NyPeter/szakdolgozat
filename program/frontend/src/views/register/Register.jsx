@@ -37,15 +37,9 @@ export const Register = () => {
         password,
       });
 
-      const token = response?.data?.token;
-
-      if (token) {
-        window.localStorage.setItem('accessToken', token);
-        connectSocket();
-        navigate('/');
-      } else {
-        setError('Szerverhiba történt, próbáld újra később.');
-      }
+      window.localStorage.setItem('accessToken', response.data.token);
+      connectSocket();
+      navigate('/');
     } catch (err) {
       setError(err.response?.data?.message ?? 'Nem sikerült elérni a szervert, próbáld újra.');
     }
@@ -69,7 +63,6 @@ export const Register = () => {
         <Form.Group size="lg" controlId="email">
           <Form.Label>Email</Form.Label>
           <Form.Control
-            autoFocus
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}

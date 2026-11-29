@@ -34,15 +34,9 @@ export const Login = () => {
         password,
       });
 
-      const token = response?.data?.token;
-
-      if (token) {
-        window.localStorage.setItem('accessToken', token);
-        connectSocket();
-        navigate('/');
-      } else {
-        setError('Hibás belépési adatok.');
-      }
+      window.localStorage.setItem('accessToken', response.data.token);
+      connectSocket();
+      navigate('/');
     } catch (err) {
       setError(err.response?.data?.message ?? 'Nem sikerült elérni a szervert, próbáld újra.');
     }
@@ -50,7 +44,7 @@ export const Login = () => {
 
   return (
     <div className="Login">
-      <Button variant="secondary" href="/" className="leaderboard-back-btn">
+      <Button as={Link} to="/" variant="secondary" className="leaderboard-back-btn">
         Vissza a Menübe
       </Button>
       <Link to="/" className="menu-title">

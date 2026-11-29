@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
+import { Link } from 'react-router';
 import {
   Alert, Container, Form, Button, Spinner, Modal,
 } from 'react-bootstrap';
@@ -14,6 +15,7 @@ const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
  */
 export const Profile = () => {
   const [user, setUser] = useState(null);
+  const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // Added to the avatar URL: the file name stays the same after an upload, so
@@ -51,11 +53,14 @@ export const Profile = () => {
   const loadUser = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await axios.get(`${api}/user`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const headers = { Authorization: `Bearer ${token}` };
+      const [{ data }, statsRes] = await Promise.all([
+        axios.get(`${api}/user`, { headers }),
+        axios.get(`${api}/user/stats`, { headers }),
+      ]);
 
       setUser(data.user);
+      setStats(statsRes.data);
       setEditData({
         name: data.user.name,
         email: data.user.email,
@@ -194,7 +199,7 @@ export const Profile = () => {
 
   return (
     <Container className="profile-container">
-      <Button variant="secondary" href="/" className="leaderboard-back-btn">
+      <Button as={Link} to="/" variant="secondary" className="leaderboard-back-btn">
         Vissza a Menübe
       </Button>
       <h1 className="profile-title">Profil</h1>
@@ -205,6 +210,12 @@ export const Profile = () => {
           alt="avatar"
           className="profile-avatar"
         />
+
+        <p className="profile-stats">
+          <span className="text-nowrap">Lejátszott játékok: <strong>{stats.gamesPlayed}</strong></span>
+          {' · '}
+          <span className="text-nowrap">Megnyert játékok: <strong>{stats.gamesWon}</strong></span>
+        </p>
 
         <Form.Group className="mt-3">
           <Form.Label>Új avatar</Form.Label>

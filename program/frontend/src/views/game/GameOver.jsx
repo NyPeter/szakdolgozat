@@ -11,7 +11,7 @@ import { Badge, Button } from 'react-bootstrap';
  */
 export function GameOver({ data, playerNames, onClose }) {
   const sorted = Object.entries(data.scores).sort((a, b) => a[1] - b[1]);
-  const surrendered = data.surrenderedPlayers ?? [];
+  const surrendered = data.surrenderedPlayers;
 
   return (
     <div className="go-backdrop">

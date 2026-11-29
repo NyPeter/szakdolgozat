@@ -459,7 +459,14 @@ export const Game = () => {
         <div className="game-room-body">
           <div style={{ flex: 1, minWidth: 0 }}>
             {gameState
-              ? <GameBoard room={room} gameState={gameState} userId={userId} />
+              ? (
+                <GameBoard
+                  room={room}
+                  gameState={gameState}
+                  userId={userId}
+                  playerNames={playerNames}
+                />
+              )
               : <p className="game-room-placeholder">Várakozás a játék állapotára...</p>}
           </div>
 

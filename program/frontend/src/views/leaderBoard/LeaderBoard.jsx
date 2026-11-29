@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Button, Container, Table, Spinner,
 } from 'react-bootstrap';
+import { Link } from 'react-router';
 import './LeaderBoard.css';
 import axios from 'axios';
 
@@ -55,7 +56,7 @@ export const LeaderBoard = () => {
 
   return (
     <Container fluid className="leaderboard-container">
-      <Button variant="secondary" href="/" className="leaderboard-back-btn">
+      <Button as={Link} to="/" variant="secondary" className="leaderboard-back-btn">
         Vissza a Menübe
       </Button>
       <h1 className="leaderboard-title">Ranglista</h1>
