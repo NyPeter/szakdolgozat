@@ -44,7 +44,7 @@ export const Login = () => {
 
   return (
     <div className="Login">
-      <Button as={Link} to="/" variant="secondary" className="leaderboard-back-btn">
+      <Button as={Link} to="/" variant="secondary" className="login-back-btn">
         Vissza a Menübe
       </Button>
       <Link to="/" className="menu-title">

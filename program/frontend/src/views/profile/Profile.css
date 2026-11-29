@@ -7,8 +7,11 @@
 .profile-title {
   font-family: 'Rooster', Arial, sans-serif;
   font-size: 4rem;
-  margin-bottom: 2rem;
   text-shadow: 2px 2px 4px black;
+}
+
+.profile-container .page-header {
+  margin-bottom: 2rem;
 }
 
 .profile-avatar {

@@ -206,7 +206,7 @@ export const Admin = () => {
           ))}
         </tbody>
       </Table>
-      <div className="d-flex gap-2">
+      <div className="d-flex justify-content-center gap-2 mb-4">
         <Button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>{'<'}</Button>
         <span className="align-self-center">{page} / {pages}</span>
         <Button disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>{'>'}</Button>

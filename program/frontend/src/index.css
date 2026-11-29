@@ -24,3 +24,42 @@ body {
 .menu-title:hover {
   color: #ff0707;
 }
+
+.page-header {
+  width: 90%;
+  max-width: 1000px;
+  margin: 0 auto 0.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.page-header h1 {
+  margin: 0;
+}
+
+.page-header-btn {
+  width: 180px;
+}
+
+@media (max-width: 700px) {
+  .page-header {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .page-header h1 {
+    order: -1;
+    width: 100%;
+  }
+
+  .page-header-btn {
+    flex: 1;
+    width: auto;
+  }
+
+  .page-header-spacer {
+    display: none;
+  }
+}

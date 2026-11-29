@@ -199,10 +199,13 @@ export const Profile = () => {
 
   return (
     <Container className="profile-container">
-      <Button as={Link} to="/" variant="secondary" className="leaderboard-back-btn">
-        Vissza a Menübe
-      </Button>
-      <h1 className="profile-title">Profil</h1>
+      <div className="page-header">
+        <Button as={Link} to="/" variant="secondary" className="page-header-btn">
+          Vissza a Menübe
+        </Button>
+        <h1 className="profile-title">Profil</h1>
+        <div className="page-header-btn page-header-spacer" />
+      </div>
 
       <div className="profile-section">
         <img
@@ -285,7 +288,7 @@ export const Profile = () => {
         {renderNotice('password')}
       </Form>
 
-      <Button variant="outline-danger" onClick={() => setShowDeleteModal(true)}>
+      <Button variant="outline-danger" className="my-4" onClick={() => setShowDeleteModal(true)}>
         Fiók törlése
       </Button>
 

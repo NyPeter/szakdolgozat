@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import { Link, useNavigate } from 'react-router';
 import {
-  Alert, Button, Container, Table, Spinner,
+  Alert, Button, Container, Table,
 } from 'react-bootstrap';
 import { getSocket } from '../../socket';
 import './Games.css';
@@ -19,13 +19,11 @@ export const Games = () => {
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState([]);
   const [count, setCount] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [myActiveGame, setMyActiveGame] = useState(null);
   const [createError, setCreateError] = useState('');
   const navigate = useNavigate();
 
   const loadData = useCallback(async (p) => {
-    setLoading(true);
     try {
       const token = localStorage.getItem('accessToken');
       const { data } = await axios.get(`${api}/games/${p}`, {
@@ -37,7 +35,6 @@ export const Games = () => {
     } catch (err) {
       console.error('Games list error:', err);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -71,14 +68,14 @@ export const Games = () => {
 
   return (
     <Container fluid className="games-container">
-      <div className="games-header">
-        <Button as={Link} to="/" variant="secondary" className="games-back-btn">
+      <div className="page-header">
+        <Button as={Link} to="/" variant="secondary" className="page-header-btn">
           Vissza a Menübe
         </Button>
 
         <h1 className="games-title">Csatlakozható Szobák</h1>
 
-        <Button variant="success" onClick={createGame} className="games-create-btn">
+        <Button variant="success" onClick={createGame} className="page-header-btn">
           Új Szoba Létrehozása
         </Button>
       </div>
@@ -100,76 +97,81 @@ export const Games = () => {
         </Alert>
       )}
 
-      {loading ? (
-        <Spinner animation="border" variant="light" />
-      ) : (
-        <>
-          <Table bordered hover variant="dark" className="games-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Tulajdonos</th>
-                <th>Játékosok</th>
-                <th>Csatlakozás</th>
+      <Table bordered hover variant="dark" className="games-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Tulajdonos</th>
+            <th>Játékosok</th>
+            <th>Csatlakozás</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: 10 }, (_, index) => {
+            const game = rows[index];
+            if (!game) {
+              return (
+                <tr key={`empty-${index}`}>
+                  <td />
+                  <td />
+                  <td />
+                  <td><Button className="invisible" tabIndex={-1}>Csatlakozás</Button></td>
+                </tr>
+              );
+            }
+            const full = game.playerCount >= game.maxPlayers;
+            return (
+              <tr key={game.id}>
+                <td>{game.id}</td>
+                <td>
+                  {game.owner}
+                  {game.hasPassword && ' 🔒'}
+                </td>
+                <td>{game.playerCount}/{game.maxPlayers}</td>
+                <td>
+                  <Button
+                    variant={full ? 'secondary' : 'success'}
+                    disabled={full}
+                    onClick={() => joinGame(game.id)}
+                  >
+                    {full ? 'Tele' : 'Csatlakozás'}
+                  </Button>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((game) => {
-                const full = game.playerCount >= game.maxPlayers;
-                return (
-                  <tr key={game.id}>
-                    <td>{game.id}</td>
-                    <td>
-                      {game.owner}
-                      {game.hasPassword && ' 🔒'}
-                    </td>
-                    <td>{game.playerCount}/{game.maxPlayers}</td>
-                    <td>
-                      <Button
-                        variant={full ? 'secondary' : 'success'}
-                        disabled={full}
-                        onClick={() => joinGame(game.id)}
-                      >
-                        {full ? 'Tele' : 'Csatlakozás'}
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
+            );
+          })}
+        </tbody>
+      </Table>
 
-          <div className="games-pagination">
-            <Button
-              variant="success"
-              onClick={prevPage}
-              disabled={page === 1}
-              className="games-btn"
-            >
-              Előző
-            </Button>
+      <div className="games-pagination">
+        <Button
+          variant="success"
+          onClick={prevPage}
+          disabled={page === 1}
+          className="games-btn"
+        >
+          Előző
+        </Button>
 
-            <span className="games-page">Oldal: {page}</span>
+        <span className="games-page">Oldal: {page}</span>
 
-            <Button
-              variant="success"
-              onClick={nextPage}
-              disabled={page * 10 >= count}
-              className="games-btn"
-            >
-              Következő
-            </Button>
-          </div>
+        <Button
+          variant="success"
+          onClick={nextPage}
+          disabled={page * 10 >= count}
+          className="games-btn"
+        >
+          Következő
+        </Button>
+      </div>
 
-          <Button
-            variant="success"
-            className="mt-3"
-            onClick={() => loadData(page)}
-          >
-            Frissítés
-          </Button>
-        </>
-      )}
+      <Button
+        variant="success"
+        className="mt-3"
+        onClick={() => loadData(page)}
+      >
+        Frissítés
+      </Button>
     </Container>
   );
 };

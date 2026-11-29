@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Button, Container, Table, Spinner,
-} from 'react-bootstrap';
+import { Button, Container, Table } from 'react-bootstrap';
 import { Link } from 'react-router';
 import './LeaderBoard.css';
 import axios from 'axios';
@@ -15,10 +13,8 @@ export const LeaderBoard = () => {
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState([]);
   const [count, setCount] = useState(0);
-  const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(async (p) => {
-    setLoading(true);
     const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
     try {
@@ -38,8 +34,6 @@ export const LeaderBoard = () => {
     } catch (err) {
       console.error('Leaderboard error:', err);
     }
-
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -56,57 +50,66 @@ export const LeaderBoard = () => {
 
   return (
     <Container fluid className="leaderboard-container">
-      <Button as={Link} to="/" variant="secondary" className="leaderboard-back-btn">
-        Vissza a Menübe
-      </Button>
-      <h1 className="leaderboard-title">Ranglista</h1>
+      <div className="page-header">
+        <Button as={Link} to="/" variant="secondary" className="page-header-btn">
+          Vissza a Menübe
+        </Button>
+        <h1 className="leaderboard-title">Ranglista</h1>
+        <div className="page-header-btn page-header-spacer" />
+      </div>
 
-      {loading ? (
-        <Spinner animation="border" variant="light" />
-      ) : (
-        <>
-          <Table bordered hover variant="dark" className="leaderboard-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Név</th>
-                <th>Megnyert Játékok</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((user, index) => (
-                <tr key={user.id}>
-                  <td>{(page - 1) * 10 + index + 1}</td>
-                  <td>{user.name}</td>
-                  <td>{user.gamesWon}</td>
+      <Table bordered hover variant="dark" className="leaderboard-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Név</th>
+            <th>Megnyert Játékok</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: 10 }, (_, index) => {
+            const user = rows[index];
+            if (!user) {
+              return (
+                <tr key={`empty-${index}`}>
+                  <td>&nbsp;</td>
+                  <td />
+                  <td />
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              );
+            }
+            return (
+              <tr key={user.id}>
+                <td>{(page - 1) * 10 + index + 1}</td>
+                <td>{user.name}</td>
+                <td>{user.gamesWon}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </Table>
 
-          <div className="leaderboard-pagination">
-            <Button
-              variant="success"
-              onClick={prevPage}
-              disabled={page === 1}
-              className="leaderboard-btn"
-            >
-              Előző
-            </Button>
+      <div className="leaderboard-pagination">
+        <Button
+          variant="success"
+          onClick={prevPage}
+          disabled={page === 1}
+          className="leaderboard-btn"
+        >
+          Előző
+        </Button>
 
-            <span className="leaderboard-page">Oldal: {page}</span>
+        <span className="leaderboard-page">Oldal: {page}</span>
 
-            <Button
-              variant="success"
-              onClick={nextPage}
-              disabled={page * 10 >= count}
-              className="leaderboard-btn"
-            >
-              Következő
-            </Button>
-          </div>
-        </>
-      )}
+        <Button
+          variant="success"
+          onClick={nextPage}
+          disabled={page * 10 >= count}
+          className="leaderboard-btn"
+        >
+          Következő
+        </Button>
+      </div>
     </Container>
   );
 };

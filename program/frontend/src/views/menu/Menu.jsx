@@ -58,7 +58,7 @@ export const Menu = () => {
             Profil
           </Button>
           {isAdmin && (
-            <Button as={Link} to="/Admin" variant="outline-warning" className="menu-button">
+            <Button as={Link} to="/Admin" variant="warning" className="menu-button">
               Admin
             </Button>
           )}
