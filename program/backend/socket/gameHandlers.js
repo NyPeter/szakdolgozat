@@ -4,12 +4,12 @@ const { Game, GameUser } = db;
 
 const {
   gameStates, gameRoundData, emitGameState, turnTimers, clearTurnTimer,
-  saveTurnSnapshot, restoreTurnSnapshot, clearGameMemory,
+  saveTurnSnapshot, saveDrawSnapshot, restoreTurnSnapshot, restoreDrawSnapshot, clearGameMemory,
 } = require('./store');
 
 const {
   initGameState, shuffle,
-  isValidMeld, isValidSet, meldValueForMinimum, sortMeldCards, canSwapJokerInMeld,
+  isValidMeld, isValidSet, meldValueForMinimum, sortMeldCards, layOffCard,
   calculateRoundScores,
 } = require('./gameEngine');
 
@@ -74,6 +74,7 @@ function endTurn(gs, userId, surrendered) {
   gs.drawnCardId = null;
   gs.firstMeldTurnPlayer = null;
   gs.usedLayOffThisTurn = false;
+  gs.laidThisTurn = false;
   gs.goOutFromHandBid[userId] = false;
   gs.layOffHistory = [];
 }
@@ -116,6 +117,26 @@ function hasPendingObligation(gs, userId) {
     || inHand(gs.swappedJoker)
     || !!gs.swapCardDrawn
     || (gs.goOutFromHandBid[userId] && gs.layOffHistory.length > 0);
+}
+
+/**
+ * Takes back a lay-off that took a joker: the joker returns to its place in the
+ * meld (in a set: last), and the laid-off card returns to the hand.
+ *
+ * @param {object} gs - Game state.
+ * @param {string} userId - The player.
+ * @param {number} meldId - The meld the joker came from.
+ * @param {object} card - The card that took the joker's place.
+ * @param {object} joker - The joker, now in the player's hand.
+ */
+function putJokerBack(gs, userId, meldId, card, joker) {
+  const meld = gs.melds.find((m) => m.id === meldId);
+  meld.cards = meld.type === 'run'
+    ? meld.cards.map((c) => (c.id === card.id ? joker : c))
+    : [...meld.cards.filter((c) => c.id !== card.id), joker];
+  const hand = gs.hands[userId];
+  hand.splice(hand.findIndex((c) => c.id === joker.id), 1);
+  hand.push(card);
 }
 
 /**
@@ -169,7 +190,6 @@ async function handleTimeout(io, gameId) {
     gs.phase = 'discard';
   }
 
-  // Discard the card drawn just now, otherwise the last card of the hand.
   const hand = gs.hands[userId];
   const card = drawn ?? hand[hand.length - 1];
 
@@ -311,18 +331,18 @@ async function handleRoundEnd(io, gameRoomId, gs, roundWinnerId) {
     const nextGs = initGameState(activePlayers, rd.round);
     gameStates.set(gameRoomId, nextGs);
 
-    setTimeout(async () => {
-      // The game may have ended (surrender) while the round summary was shown.
-      if (gameStates.get(gameRoomId) !== nextGs) return;
+    // Kept as the game's timer: if the game ends during the round summary, or a
+    // surrender starts the next turn sooner, clearing that timer cancels this one.
+    turnTimers.set(gameRoomId, setTimeout(async () => {
       startTurnTimer(io, gameRoomId);
       await emitGameState(io, gameRoomId, nextGs);
-    }, 6000);
+    }, 6000));
   }
 }
 
 /**
- * Registers the in-game events: draw, cserelap exchange, discard, meld, szúrás,
- * handolás bid, joker swap, undo, surrender, and the dev presets.
+ * Registers the in-game events: draw, cserelap exchange, discard, group check,
+ * meld, szúrás, handolás bid, undo, surrender, and the dev presets.
  *
  * @param {object} io - Socket.IO server.
  * @param {object} socket - The connected socket.
@@ -364,6 +384,7 @@ function registerInGameHandlers(io, socket) {
       if (gs.turnIndex === 0 && gs.isFirstTurn) gs.isFirstTurn = false;
 
       gs.phase = 'discard';
+      saveDrawSnapshot(gameRoomId, gs);
       await emitGameState(io, gameRoomId, gs);
       return callback({ ok: true });
     } catch (err) {
@@ -440,20 +461,46 @@ function registerInGameHandlers(io, socket) {
       const [card] = hand.splice(cardIndex, 1);
       gs.discardPile.push(card);
 
+      // Only timeouts in a row count towards the automatic surrender.
+      const rd = gameRoundData.get(gameRoomId);
+      rd.consecutiveTimeouts[userId] = 0;
+
       if (gs.hands[userId].length === 0) {
         await handleRoundEnd(io, gameRoomId, gs, userId);
         return callback({ ok: true });
       }
-
-      // Only timeouts in a row count towards the automatic surrender.
-      const rd = gameRoundData.get(gameRoomId);
-      rd.consecutiveTimeouts[userId] = 0;
 
       endTurn(gs, userId, rd.surrenderedPlayers);
 
       startTurnTimer(io, gameRoomId);
       await emitGameState(io, gameRoomId, gs);
       return callback({ ok: true });
+    } catch (err) {
+      return callback(serverError(err));
+    }
+  });
+
+  // Checks one group before the first meld without changing anything, so the
+  // client can show it with its value towards the 51 points.
+  socket.on('game:checkGroup', async ({ cardIds }, callback) => {
+    try {
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gs, userId } = ctx;
+
+      if (!Array.isArray(cardIds) || cardIds.length < 3) {
+        return callback({ error: msg.MELD_TOO_SHORT });
+      }
+      const cards = cardIds.map((id) => gs.hands[userId].find((c) => c.id === id));
+      if (cards.some((c) => !c)) return callback({ error: msg.CARD_NOT_IN_HAND });
+      if (!isValidMeld(cards)) return callback({ error: msg.INVALID_MELD });
+
+      const type = isValidSet(cards) ? 'set' : 'run';
+      return callback({
+        ok: true,
+        cards: sortMeldCards(cards, type),
+        value: meldValueForMinimum(cards),
+      });
     } catch (err) {
       return callback(serverError(err));
     }
@@ -534,6 +581,7 @@ function registerInGameHandlers(io, socket) {
         gs.hasFirstMeld[userId] = true;
         gs.firstMeldTurnPlayer = userId;
       }
+      gs.laidThisTurn = true;
 
       // A card the player had to use is fulfilled once it left the hand.
       if (gs.discardDrawnCard && !gs.hands[userId].some((c) => c.id === gs.discardDrawnCard.id)) {
@@ -550,8 +598,9 @@ function registerInGameHandlers(io, socket) {
     }
   });
 
-  // Szúrás: one card from the hand onto a table meld. Payload: { meldId, cardId }
-  socket.on('game:layOff', async ({ meldId, cardId }, callback) => {
+  // Szúrás: one card from the hand onto a table meld. Payload: { meldId, cardId, end },
+  // end ('low' / 'high') only for a joker on a run.
+  socket.on('game:layOff', async ({ meldId, cardId, end }, callback) => {
     try {
       const ctx = turnContext(socket);
       if (ctx.error) return callback({ error: ctx.error });
@@ -574,28 +623,31 @@ function registerInGameHandlers(io, socket) {
 
       const cardIndex = hand.findIndex((c) => c.id === cardId);
       if (cardIndex === -1) return callback({ error: msg.CARD_NOT_IN_HAND });
-      if (hand.length <= 1) {
-        return callback({ error: msg.KEEP_ONE_CARD });
-      }
       const card = hand[cardIndex];
 
-      if (!isValidMeld([...meld.cards, card])) {
-        return callback({ error: msg.CARD_DOES_NOT_FIT });
-      }
+      const result = layOffCard(meld, card, end);
+      if (!result) return callback({ error: msg.CARD_DOES_NOT_FIT });
+      const { takenJoker } = result;
+      if (takenJoker && gs.swappedJoker) return callback({ error: msg.USE_JOKER_FIRST });
+      // Taking the joker leaves the hand's size unchanged.
+      if (!takenJoker && hand.length <= 1) return callback({ error: msg.KEEP_ONE_CARD });
 
       hand.splice(cardIndex, 1);
-      meld.cards.push(card);
-      meld.cards = sortMeldCards(meld.cards, meld.type);
+      meld.cards = result.cards;
+      if (takenJoker) hand.push(takenJoker);
       gs.usedLayOffThisTurn = true;
+      gs.laidThisTurn = true;
 
       if (gs.goOutFromHandBid[userId]) {
-        gs.layOffHistory.push({ meldId: meld.id, card });
+        gs.layOffHistory.push({ meldId: meld.id, card, takenJoker });
       }
 
       if (gs.discardDrawnCard && !hand.some((c) => c.id === gs.discardDrawnCard.id)) {
         gs.discardDrawnCard = null;
       }
-      if (gs.swappedJoker && !hand.some((c) => c.id === gs.swappedJoker.id)) {
+      if (takenJoker) {
+        gs.swappedJoker = takenJoker;
+      } else if (gs.swappedJoker && !hand.some((c) => c.id === gs.swappedJoker.id)) {
         gs.swappedJoker = null;
       }
 
@@ -625,13 +677,17 @@ function registerInGameHandlers(io, socket) {
       if (gs.goOutFromHandBid[userId]) {
         const hand = gs.hands[userId];
         for (let i = gs.layOffHistory.length - 1; i >= 0; i -= 1) {
-          const { meldId, card } = gs.layOffHistory[i];
-          const meld = gs.melds.find((m) => m.id === meldId);
-          if (meld) {
+          const { meldId, card, takenJoker } = gs.layOffHistory[i];
+          if (takenJoker) {
+            putJokerBack(gs, userId, meldId, card, takenJoker);
+          } else {
+            const meld = gs.melds.find((m) => m.id === meldId);
             meld.cards = meld.cards.filter((c) => c.id !== card.id);
-            meld.cards = sortMeldCards(meld.cards, meld.type);
+            hand.push(card);
           }
-          hand.push(card);
+        }
+        if (gs.swappedJoker && !hand.some((c) => c.id === gs.swappedJoker.id)) {
+          gs.swappedJoker = null;
         }
         gs.layOffHistory = [];
         gs.goOutFromHandBid[userId] = false;
@@ -647,45 +703,16 @@ function registerInGameHandlers(io, socket) {
     }
   });
 
-  // Replace a joker in a table meld with a natural card from hand.
-  // The joker enters hand and MUST be immediately reused (tracked via swappedJoker).
-  // Payload: { meldId, jokerId, naturalCardId }
-  socket.on('game:jokerSwap', async ({ meldId, jokerId, naturalCardId }, callback) => {
+  // Takes back every meld and szúrás of the turn, keeping the drawn card:
+  // "Amíg a lerakó nem fejezi be a lerakást (nem dob lapot), addig átrendezheti
+  // az általa lerakott lapokat."
+  socket.on('game:takeBack', async (_, callback) => {
     try {
       const ctx = turnContext(socket);
       if (ctx.error) return callback({ error: ctx.error });
-      const { gameRoomId, gs, userId } = ctx;
-      if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
-
-      if (!gs.hasFirstMeld[userId]) {
-        return callback({ error: msg.JOKER_SWAP_BEFORE_FIRST_MELD });
-      }
-      if (gs.swappedJoker) {
-        return callback({ error: msg.USE_JOKER_FIRST });
-      }
-
-      const meld = gs.melds.find((m) => m.id === meldId);
-      if (!meld) return callback({ error: msg.MELD_NOT_FOUND });
-
-      const hand = gs.hands[userId];
-      const naturalIdx = hand.findIndex((c) => c.id === naturalCardId);
-      if (naturalIdx === -1) return callback({ error: msg.CARD_NOT_IN_HAND });
-      const naturalCard = hand[naturalIdx];
-
-      if (!canSwapJokerInMeld(meld, naturalCard, jokerId)) {
-        return callback({ error: msg.CANNOT_REPLACE_JOKER });
-      }
-
-      const jokerInMeld = meld.cards.find((c) => c.id === jokerId);
-
-      hand.splice(naturalIdx, 1);
-      meld.cards = meld.cards.map((c) => (c.id === jokerId ? naturalCard : c));
-      hand.push(jokerInMeld);
-
-      gs.swappedJoker = jokerInMeld;
-
-      if (gs.discardDrawnCard && !hand.some((c) => c.id === gs.discardDrawnCard.id)) {
-        gs.discardDrawnCard = null;
+      const { gameRoomId, gs } = ctx;
+      if (!gs.laidThisTurn || !restoreDrawSnapshot(gameRoomId, gs)) {
+        return callback({ error: msg.NOTHING_TO_UNDO });
       }
 
       await emitGameState(io, gameRoomId, gs);
@@ -709,7 +736,7 @@ function registerInGameHandlers(io, socket) {
         return callback({ error: msg.NOTHING_TO_UNDO });
       }
 
-      // Everything done since the draw (melds, szúrás, joker swap) is taken back
+      // Everything done since the draw (melds, szúrás) is taken back
       // with it, so the table returns to its state at the start of the turn.
       if (!restoreTurnSnapshot(gameRoomId, gs)) {
         return callback({ error: msg.NOTHING_TO_UNDO });

@@ -76,7 +76,6 @@ export function GameBoard({
   const [selectedCards, setSelectedCards] = useState(new Set());
   const [pendingGroups, setPendingGroups] = useState([]);
   const [targetMeldId, setTargetMeldId] = useState(null);
-  const [jokerSwapTarget, setJokerSwapTarget] = useState(null);
   const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
 
   const myId = String(userId);
@@ -95,6 +94,14 @@ export function GameBoard({
     const id = setInterval(update, 500);
     return () => clearInterval(id);
   }, [isMyTurn, gs.turnTimerStartedAt]);
+
+  useEffect(() => {
+    setSelectedCards(new Set());
+    setPendingGroups([]);
+    setTargetMeldId(null);
+    setActionError('');
+  }, [gs.turnTimerStartedAt]);
+
   const myHand = gs.hands[myId] ?? [];
   const topDiscard = gs.discardTop;
 
@@ -110,16 +117,23 @@ export function GameBoard({
   const opponents = gs.players.filter((id) => String(id) !== myId);
   const surrendered = gs.surrenderedPlayers ?? [];
 
-  const stagedCardIds = new Set(pendingGroups.flat());
+  const stagedCardIds = new Set(pendingGroups.flatMap((g) => g.cards.map((c) => c.id)));
+  const stagedValue = pendingGroups.reduce((sum, g) => sum + g.value, 0);
   const sortedHand = (sortMode === 'suit' ? sortBySuit(myHand) : sortByRank(myHand))
     .filter((c) => !stagedCardIds.has(c.id));
+
+  const selectedCard = selectedCards.size === 1
+    ? myHand.find((c) => selectedCards.has(c.id))
+    : null;
+  const targetMeld = gs.melds.find((m) => m.id === targetMeldId);
+  const jokerOnRun = selectedCard?.rank === 'Joker' && targetMeld?.type === 'run';
 
   /**
    * Sends an action; a refused one shows the server's message.
    *
    * @param {string} event - Event name.
    * @param {object} data - Payload.
-   * @param {Function} [onOk] - Runs when the server accepted it.
+   * @param {Function} [onOk] - Runs with the answer when the server accepted it.
    */
   function emit(event, data, onOk) {
     const socket = getSocket();
@@ -129,7 +143,7 @@ export function GameBoard({
       if (res?.error) {
         setActionError(res.error);
       } else if (onOk) {
-        onOk();
+        onOk(res);
       }
     });
   }
@@ -137,7 +151,6 @@ export function GameBoard({
   function clearSelections() {
     setSelectedCards(new Set());
     setTargetMeldId(null);
-    setJokerSwapTarget(null);
     setPendingGroups([]);
   }
 
@@ -172,8 +185,10 @@ export function GameBoard({
 
   function handleStageGroup() {
     if (!isMyTurn || gs.phase !== 'discard' || selectedCards.size < 3) return;
-    setPendingGroups((prev) => [...prev, Array.from(selectedCards)]);
-    setSelectedCards(new Set());
+    emit('game:checkGroup', { cardIds: Array.from(selectedCards) }, ({ cards, value }) => {
+      setPendingGroups((prev) => [...prev, { cards, value }]);
+      setSelectedCards(new Set());
+    });
   }
 
   function handleExchangeSwapCard() {
@@ -184,7 +199,7 @@ export function GameBoard({
 
   function handleMeld() {
     if (!isMyTurn || gs.phase !== 'discard') return;
-    const groups = [...pendingGroups];
+    const groups = pendingGroups.map((g) => g.cards.map((c) => c.id));
     if (selectedCards.size >= 3) groups.push(Array.from(selectedCards));
     if (groups.length === 0) return;
     emit('game:meld', { groups }, () => {
@@ -200,41 +215,25 @@ export function GameBoard({
 
   function handleTargetMeld(meldId) {
     if (!isMyTurn || gs.phase !== 'discard') return;
-    setJokerSwapTarget(null);
     setTargetMeldId((prev) => (prev === meldId ? null : meldId));
   }
 
-  function handleLayOff() {
+  /**
+   * @param {string} [end] - For a joker on a run: 'low' or 'high'.
+   */
+  function handleLayOff(end) {
     if (!isMyTurn || gs.phase !== 'discard') return;
     if (targetMeldId === null || selectedCards.size !== 1) return;
     const [cardId] = selectedCards;
-    emit('game:layOff', { meldId: targetMeldId, cardId }, clearSelections);
-  }
-
-  function handleJokerClick(meldId, jokerId) {
-    if (!isMyTurn || gs.phase !== 'discard') return;
-    if (!gs.hasFirstMeld[myId]) return;
-    setTargetMeldId(null);
-    setJokerSwapTarget((prev) => (
-      prev?.meldId === meldId && prev?.jokerId === jokerId
-        ? null
-        : { meldId, jokerId }
-    ));
-  }
-
-  function handleJokerSwap() {
-    if (!isMyTurn || gs.phase !== 'discard') return;
-    if (!jokerSwapTarget || selectedCards.size !== 1) return;
-    const [naturalCardId] = selectedCards;
-    emit('game:jokerSwap', {
-      meldId: jokerSwapTarget.meldId,
-      jokerId: jokerSwapTarget.jokerId,
-      naturalCardId,
-    }, clearSelections);
+    emit('game:layOff', { meldId: targetMeldId, cardId, end }, clearSelections);
   }
 
   function handleUndoDraw() {
     emit('game:undoDraw', {});
+  }
+
+  function handleTakeBack() {
+    emit('game:takeBack', {}, clearSelections);
   }
 
   function handleGoOutFromHandBid() {
@@ -250,9 +249,9 @@ export function GameBoard({
       const swapCardHint = canDrawSwapCard ? ' vagy vedd fel a cserelapot (handoláshoz)' : '';
       return `Húzz lapot a talonból vagy a dobóhalomból${swapCardHint}`;
     }
-    if (jokerSwapTarget) return 'Válassz lapot a kezedből a dzsóker cseréjéhez';
+    if (jokerOnRun) return 'Válaszd ki, a sor melyik végére kerüljön a dzsóker';
     if (targetMeldId !== null) return 'Válassz egy lapot a kezedből, majd nyomj Szúrást';
-    if (gs.swappedJoker) return 'Használd fel a megszerzett dzsókert (tedd le kombinációba)';
+    if (gs.swappedJoker) return 'Használd fel a megszerzett dzsókert (tedd le kombinációba), vagy vond vissza a lerakást';
     if (gs.discardDrawnCard) return 'Használd fel a dobóhalomból felvett lapot, majd dobj el egyet';
     if (gs.swapCardDrawn) return 'Fejezd be a handolást (rakd le a lapjaid), vagy vonj vissza';
     if (gs.goOutFromHandBid[myId]) return 'Handolás: szúrj be minden szükséges lapot, majd dobj el az utolsót';
@@ -404,24 +403,9 @@ export function GameBoard({
                 {playerNames[meld.playerId] ?? 'Törölt játékos'}
               </div>
               <div className="gb-meld-cards">
-                {meld.cards.map((card) => {
-                  const isJokerTarget = jokerSwapTarget?.meldId === meld.id
-                    && jokerSwapTarget?.jokerId === card.id;
-                  return (
-                    <Card
-                      key={card.id}
-                      card={card}
-                      selected={isJokerTarget}
-                      onClick={
-                        card.rank === 'Joker' && isMyTurn
-                          && gs.phase === 'discard' && gs.hasFirstMeld[myId]
-                          ? (e) => { e.stopPropagation(); handleJokerClick(meld.id, card.id); }
-                          : undefined
-                      }
-                      style={{ width: 50, height: 70 }}
-                    />
-                  );
-                })}
+                {meld.cards.map((card) => (
+                  <Card key={card.id} card={card} style={{ width: 50, height: 70 }} />
+                ))}
               </div>
             </div>
           );
@@ -433,18 +417,23 @@ export function GameBoard({
 
           {pendingGroups.length > 0 && (
             <div className="gb-pending">
-              {pendingGroups.map((ids, i) => (
-                <span key={i} className="gb-pending-group">
-                  {ids.length} lapos csoport
-                </span>
+              {pendingGroups.map((group) => (
+                <div key={group.cards[0].id} className="gb-pending-group">
+                  {group.cards.map((c) => (
+                    <Card key={c.id} card={c} style={{ width: 32, height: 45 }} />
+                  ))}
+                  <span className="gb-pending-value">{group.value} pont</span>
+                </div>
               ))}
+              <span className={`gb-pending-total ${stagedValue >= 51 ? 'gb-pending-total-ok' : ''}`}>
+                Összesen: {stagedValue} / 51
+              </span>
             </div>
           )}
 
           {!gs.hasFirstMeld[myId]
             && selectedCards.size >= 3
-            && targetMeldId === null
-            && jokerSwapTarget === null && (
+            && targetMeldId === null && (
             <Button variant="outline-success" size="sm" onClick={handleStageGroup}>
               + Csoport rögzítése
             </Button>
@@ -452,7 +441,6 @@ export function GameBoard({
 
           {(pendingGroups.length > 0 || selectedCards.size >= 3)
             && targetMeldId === null
-            && jokerSwapTarget === null
             // hidden with 1-2 selected cards: they are not a group, and would be left out
             && (selectedCards.size === 0 || selectedCards.size >= 3) && (
             <Button variant="success" size="sm" onClick={handleMeld}>
@@ -466,31 +454,32 @@ export function GameBoard({
 
           {selectedCards.size === 1
             && pendingGroups.length === 0
-            && targetMeldId === null
-            && jokerSwapTarget === null && (
+            && targetMeldId === null && (
             <Button variant="danger" size="sm" onClick={handleDob}>
               Dob
             </Button>
           )}
 
-          {selectedCards.size === 1
-            && targetMeldId !== null
-            && jokerSwapTarget === null && (
-            <Button variant="info" size="sm" onClick={handleLayOff}>
+          {selectedCards.size === 1 && targetMeldId !== null && !jokerOnRun && (
+            <Button variant="info" size="sm" onClick={() => handleLayOff()}>
               Szúrás
             </Button>
           )}
 
-          {selectedCards.size === 1 && jokerSwapTarget !== null && (
-            <Button variant="warning" size="sm" onClick={handleJokerSwap}>
-              Joker csere
-            </Button>
+          {jokerOnRun && (
+            <>
+              <Button variant="info" size="sm" onClick={() => handleLayOff('low')}>
+                Szúrás a sor elejére
+              </Button>
+              <Button variant="info" size="sm" onClick={() => handleLayOff('high')}>
+                Szúrás a sor végére
+              </Button>
+            </>
           )}
 
           {selectedCards.size === 1
             && canExchangeSwapCard
             && targetMeldId === null
-            && jokerSwapTarget === null
             && pendingGroups.length === 0 && (
             <Button variant="outline-info" size="sm" onClick={handleExchangeSwapCard}>
               Cserelap csere
@@ -508,6 +497,12 @@ export function GameBoard({
             </Button>
           )}
 
+          {gs.laidThisTurn && (
+            <Button variant="outline-warning" size="sm" onClick={handleTakeBack}>
+              Lerakás visszavonása
+            </Button>
+          )}
+
           {(gs.discardDrawnCard || gs.swapCardDrawn) && (
             <Button variant="outline-warning" size="sm" onClick={handleUndoDraw}>
               Visszavonás
@@ -516,8 +511,7 @@ export function GameBoard({
 
           {(selectedCards.size > 0
             || pendingGroups.length > 0
-            || targetMeldId !== null
-            || jokerSwapTarget !== null) && (
+            || targetMeldId !== null) && (
             <Button variant="outline-secondary" size="sm" onClick={clearSelections}>
               Mégse
             </Button>

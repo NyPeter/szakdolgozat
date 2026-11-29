@@ -41,7 +41,7 @@ function cardAlt(card, faceDown) {
  * @param {boolean} [props.faceDown] - Show the back (opponents' hands, the deck).
  * @param {boolean} [props.selected] - Blue tint and lift: selected for a meld.
  * @param {boolean} [props.mustUse] - Gold glow: the card taken from the discard
- *   pile, which must be used before discarding.
+ *   pile or a taken joker, which must be used before discarding.
  * @param {boolean} [props.isNew] - Green outline and "Új": drawn this turn.
  * @param {Function} [props.onClick] - Makes the card clickable.
  * @param {object} [props.style] - Extra style for the wrapper (width/height).

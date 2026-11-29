@@ -75,8 +75,6 @@ const messages = {
   LAY_OFF_ONLY_WITH_GO_OUT_FROM_HAND: 'Az első lerakásod körében csak handoláskor szúrhatsz: előbb jelezd a handolást.',
   MELD_NOT_FOUND: 'A lerakott csoport nem található.',
   CARD_DOES_NOT_FIT: 'Ez a lap nem illik ehhez a csoporthoz.',
-  JOKER_SWAP_BEFORE_FIRST_MELD: 'Dzsókert cserélni csak az első lerakásod után lehet.',
-  CANNOT_REPLACE_JOKER: 'Ez a lap nem helyettesítheti a dzsókert ebben a csoportban.',
   GO_OUT_FROM_HAND_ONLY_FIRST_MELD_TURN: 'Handolást csak az első lerakásod körében jelezhetsz.',
   NOTHING_TO_UNDO: 'Nincs mit visszavonni.',
   UNKNOWN_PRESET: (preset, available) => `Ismeretlen preset: „${preset}”. Elérhetők: ${available}.`,

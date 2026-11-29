@@ -134,6 +134,8 @@ function initGameState(playerIds, roundNumber) {
     // turn, it is a handolás.
     firstMeldTurnPlayer: null,
     usedLayOffThisTurn: false,
+    // A meld or szúrás this turn, which the player may still take back.
+    laidThisTurn: false,
     // Per player: handolás signalled this turn. Allows szúrás on the first-meld
     // turn; cancelling it takes those szúrás back (layOffHistory).
     goOutFromHandBid: Object.fromEntries(rotated.map((id) => [id, false])),
@@ -178,6 +180,7 @@ function getPlayerView(gameState, userId) {
     discardDrawnCard: gameState.discardDrawnCard,
     swapCardDrawn: gameState.swapCardDrawn,
     swappedJoker: gameState.swappedJoker,
+    laidThisTurn: gameState.laidThisTurn,
     // A card drawn from the deck is hidden information: only the drawer learns
     // which card in their hand is the new one.
     drawnCardId: String(gameState.players[gameState.turnIndex]) === String(userId)
@@ -274,7 +277,30 @@ function isValidMeld(cards) {
 }
 
 /**
- * Orders a meld for display.
+ * @param {number} index - A run position: a RANK_ORDER index, or -1 for the low Ace.
+ * @returns {string|undefined} The rank at that position.
+ */
+function rankAt(index) {
+  return index === -1 ? 'Ace' : RANK_ORDER[index];
+}
+
+/**
+ * Where a run in table order begins: the position of its first card. An Ace is
+ * low (-1) at the start of a run (A-2-3) and high (12) at its end (Q-K-A).
+ *
+ * @param {Array<object>} cards - A run in table order.
+ * @returns {number} The position of the first card.
+ */
+function runStart(cards) {
+  const pos = cards.findIndex((c) => c.rank !== 'Joker');
+  const { rank } = cards[pos];
+  if (rank !== 'Ace') return RANK_ORDER.indexOf(rank) - pos;
+  return (pos === cards.length - 1 ? 12 : -1) - pos;
+}
+
+/**
+ * Orders a meld for display. For a run this order is kept on the table from
+ * then on, so it also decides which card the joker stands for.
  * Set: by suit (clubs, diamonds, hearts, spades), the joker last.
  * Run: by rank, the Ace low only when the run is valid only that way. The joker
  * goes into the gap between the natural cards; without a gap it goes to the high
@@ -324,8 +350,7 @@ function sortMeldCards(cards, type) {
 /**
  * Point value of a meld for the 51-point first-meld minimum. A joker counts as
  * the card it stands for ("a dzsókereket a helyettesített lap értékével
- * számoljuk"), not 15. In a run where it could stand at either end, the higher
- * value is used, which favours the player.
+ * számoljuk"), not 15; in a run, as the card at its place in sortMeldCards' order.
  *
  * @param {Array<object>} cards - A valid meld.
  * @returns {number} The points.
@@ -333,72 +358,70 @@ function sortMeldCards(cards, type) {
 function meldValueForMinimum(cards) {
   const natural = cards.filter((c) => c.rank !== 'Joker');
   const naturalValue = natural.reduce((sum, c) => sum + c.value, 0);
-  if (!cards.some((c) => c.rank === 'Joker')) return naturalValue;
+  if (natural.length === cards.length) return naturalValue;
 
   if (isValidSet(cards)) {
     return naturalValue + natural[0].value;
   }
 
-  // Run: the best joker value with a high and with a low Ace.
-  const findJokerValue = (lowAce) => {
-    const getIdx = (c) => (c.rank === 'Ace' && lowAce ? -1 : RANK_ORDER.indexOf(c.rank));
-    const indices = natural.map(getIdx);
-    if (!canFormRun(indices, cards.length, lowAce)) return -1;
-
-    const sorted = [...indices].sort((a, b) => a - b);
-    const min = sorted[0];
-    const max = sorted[sorted.length - 1];
-    const naturalSet = new Set(indices);
-    const lo = lowAce ? -1 : 0;
-    const hi = lowAce ? 11 : 12;
-
-    // The gap between the natural cards, or without a gap, either end.
-    const candidates = [];
-    for (let i = min; i <= max; i += 1) {
-      if (!naturalSet.has(i)) candidates.push(i);
-    }
-    if (candidates.length === 0) {
-      if (min > lo) candidates.push(min - 1);
-      if (max < hi) candidates.push(max + 1);
-    }
-
-    const indexToValue = (idx) => (idx === -1 ? 11 : cardValue(RANK_ORDER[idx]));
-
-    return candidates.length > 0 ? Math.max(...candidates.map(indexToValue)) : 0;
-  };
-
-  const highVal = findJokerValue(false);
-  const lowVal = natural.some((c) => c.rank === 'Ace') ? findJokerValue(true) : -1;
-  return naturalValue + Math.max(highVal, lowVal, 0);
+  const ordered = sortMeldCards(cards, 'run');
+  const jokerAt = runStart(ordered) + ordered.findIndex((c) => c.rank === 'Joker');
+  return naturalValue + cardValue(rankAt(jokerAt));
 }
 
 /**
- * Whether naturalCard may replace the joker in a table meld.
- * Run: the run must stay valid with the card in the joker's place.
- * Set: the set must already have 3 natural cards ("három lapos csoportból nem
- * vehető fel a dzsóker"), and the card must have their rank and a new suit.
+ * Szúrás: where a card from the hand goes on a table meld.
+ * The natural card that the meld's joker stands for takes the joker's place, and
+ * the joker goes to the hand ("a természetes lap lerakásával felveheti a
+ * dzsókert"); in a set only beside three natural cards ("Három lapos csoportból
+ * nem vehető fel a dzsóker!"). Other cards extend a run at one of its ends, or
+ * fill a set up to four cards.
  *
- * @param {object} meld - Table meld `{ type, cards }`.
- * @param {object} naturalCard - Card from the player's hand.
- * @param {number} jokerId - Id of the joker in the meld.
- * @returns {boolean} True when the swap is allowed.
+ * @param {object} meld - Table meld `{ type, cards }`, a run in table order.
+ * @param {object} card - The card from the hand.
+ * @param {string} [end] - For a joker on a run: 'low' or 'high', the end it goes to.
+ * @returns {object|null} `{ cards, takenJoker }`: the meld's new cards and the
+ *   joker that goes to the hand (or null); null when the card does not fit.
  */
-function canSwapJokerInMeld(meld, naturalCard, jokerId) {
-  const joker = meld.cards.find((c) => c.id === jokerId);
-  if (!joker || joker.rank !== 'Joker') return false;
-  if (naturalCard.rank === 'Joker') return false;
-
-  const naturalInMeld = meld.cards.filter((c) => c.rank !== 'Joker');
+function layOffCard(meld, card, end) {
+  const joker = meld.cards.find((c) => c.rank === 'Joker') ?? null;
+  const natural = meld.cards.filter((c) => c.rank !== 'Joker');
+  const placed = (cards, takenJoker = null) => ({ cards, takenJoker });
 
   if (meld.type === 'set') {
-    if (naturalInMeld.length < 3) return false;
-    if (naturalCard.rank !== naturalInMeld[0].rank) return false;
-    if (naturalInMeld.some((c) => c.suit === naturalCard.suit)) return false;
-    return true;
+    if (card.rank === 'Joker') {
+      return joker || meld.cards.length >= 4 ? null : placed([...meld.cards, card]);
+    }
+    if (card.rank !== natural[0].rank || natural.some((c) => c.suit === card.suit)) return null;
+    if (joker && natural.length === 3) {
+      return placed(sortMeldCards([...natural, card], 'set'), joker);
+    }
+    return meld.cards.length >= 4 ? null : placed(sortMeldCards([...meld.cards, card], 'set'));
   }
 
-  const newCards = meld.cards.map((c) => (c.id === jokerId ? naturalCard : c));
-  return isValidRun(newCards);
+  // A run covers the positions first..last; an Ace may be low or high, not both.
+  const first = runStart(meld.cards);
+  const last = first + meld.cards.length - 1;
+  const fits = (from, to) => from >= -1 && to <= 12 && !(from === -1 && to === 12);
+
+  if (card.rank === 'Joker') {
+    if (joker) return null;
+    if (end === 'low' && fits(first - 1, last)) return placed([card, ...meld.cards]);
+    if (end === 'high' && fits(first, last + 1)) return placed([...meld.cards, card]);
+    return null;
+  }
+
+  if (card.suit !== natural[0].suit) return null;
+  if (joker && rankAt(first + meld.cards.indexOf(joker)) === card.rank) {
+    return placed(meld.cards.map((c) => (c === joker ? card : c)), joker);
+  }
+  if (rankAt(first - 1) === card.rank && fits(first - 1, last)) {
+    return placed([card, ...meld.cards]);
+  }
+  if (rankAt(last + 1) === card.rank && fits(first, last + 1)) {
+    return placed([...meld.cards, card]);
+  }
+  return null;
 }
 
 /**
@@ -449,6 +472,6 @@ module.exports = {
   isValidRun,
   meldValueForMinimum,
   sortMeldCards,
-  canSwapJokerInMeld,
+  layOffCard,
   calculateRoundScores,
 };

@@ -76,15 +76,17 @@ async function startServer() {
   });
 
   const close = async () => {
-    clients.forEach((s) => s.disconnect());
-    // Closing the server disconnects every socket; their disconnect handlers
-    // start leave timers. Only after that can every timer be cleared, so none
-    // of them runs after the database is closed.
-    await app.close();
+    // Disconnecting the sockets from the server side runs their disconnect
+    // handlers at once, and those start leave timers. A client's own disconnect
+    // can arrive later, after the timers below are cleared, and its timer would
+    // then run after the database is closed.
+    app.io.disconnectSockets();
     store.turnTimers.forEach((t) => clearTimeout(t));
     store.turnTimers.clear();
     store.leaveTimers.forEach((t) => clearTimeout(t));
     store.leaveTimers.clear();
+    clients.forEach((s) => s.disconnect());
+    await app.close();
     await db.sequelize.close();
     console.log.mockRestore();
   };

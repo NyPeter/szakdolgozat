@@ -5,7 +5,7 @@ const engine = require('../socket/gameEngine');
 const {
   createDeck, shuffle, drawSwapCard, dealCards, initGameState, getPlayerView,
   isValidSet, isValidRun, isValidMeld, sortMeldCards, meldValueForMinimum,
-  canSwapJokerInMeld, calculateRoundScores,
+  layOffCard, calculateRoundScores,
 } = engine;
 
 let nextId = 1000;
@@ -340,41 +340,73 @@ describe('meldValueForMinimum', () => {
     expect(meldValueForMinimum(run('hearts', 'Joker', 'King', 'Ace'))).toBe(31); // joker = Q
   });
 
-  test('a joker at an open end takes the higher-valued side', () => {
+  test('a joker at an open end counts as the card at the end where it is shown', () => {
     expect(meldValueForMinimum(run('hearts', '5', '6', 'Joker'))).toBe(18); // 7, not 4
     expect(meldValueForMinimum(run('hearts', 'Queen', 'King', 'Joker'))).toBe(31); // Ace, not Jack
     expect(meldValueForMinimum(run('hearts', 'Ace', '2', 'Joker'))).toBe(16); // only 3 fits
   });
 });
 
-describe('canSwapJokerInMeld', () => {
-  test('run: "kőr 7, kőr 8, dzsóker (kőr 9), kőr 10: a kőr 9 lerakásával szerezhető meg"', () => {
-    const cards = run('hearts', '7', '8', 'Joker', '10');
-    const meld = { type: 'run', cards };
-    const jokerId = cards[2].id;
-    expect(canSwapJokerInMeld(meld, card('9', 'hearts'), jokerId)).toBe(true);
-    expect(canSwapJokerInMeld(meld, card('9', 'spades'), jokerId)).toBe(false);
-    expect(canSwapJokerInMeld(meld, card('Jack', 'hearts'), jokerId)).toBe(false);
+describe('layOffCard', () => {
+  // The run as it lies on the table, in sortMeldCards' order.
+  const tableRun = (...ranks) => ({ type: 'run', cards: sortMeldCards(run('hearts', ...ranks), 'run') });
+  const ranksAfter = (meld, c, end) => {
+    const result = layOffCard(meld, c, end);
+    return result && { ranks: ranksOf(result.cards), tookJoker: !!result.takenJoker };
+  };
+
+  test('a run grows at its ends, in its own suit only', () => {
+    const meld = tableRun('7', '8', '9');
+    expect(ranksAfter(meld, card('6', 'hearts'))).toEqual({ ranks: ['6', '7', '8', '9'], tookJoker: false });
+    expect(ranksAfter(meld, card('10', 'hearts'))).toEqual({ ranks: ['7', '8', '9', '10'], tookJoker: false });
+    expect(layOffCard(meld, card('10', 'spades'))).toBeNull();
+    expect(layOffCard(meld, card('Queen', 'hearts'))).toBeNull();
   });
 
-  test('set: the joker can be taken by adding the fourth suit', () => {
+  test('"kőr 7, kőr 8, dzsóker (kőr 9), kőr 10: a kőr 9 lerakásával szerezhető meg"', () => {
+    const meld = tableRun('7', '8', 'Joker', '10');
+    expect(ranksAfter(meld, card('9', 'hearts'))).toEqual({ ranks: ['7', '8', '9', '10'], tookJoker: true });
+    expect(layOffCard(meld, card('9', 'spades'))).toBeNull();
+  });
+
+  test('J-Q-K-joker: the joker is the Ace, so only the Ace takes it and the 10 extends the run', () => {
+    const meld = tableRun('Jack', 'Queen', 'King', 'Joker');
+    expect(ranksAfter(meld, card('Ace', 'hearts'))).toEqual({ ranks: ['Jack', 'Queen', 'King', 'Ace'], tookJoker: true });
+    expect(ranksAfter(meld, card('10', 'hearts'))).toEqual({ ranks: ['10', 'Jack', 'Queen', 'King', 'Joker'], tookJoker: false });
+  });
+
+  test('a joker goes to the chosen end, if the run can grow there', () => {
+    const meld = tableRun('2', '3', '4');
+    expect(ranksAfter(meld, card('Joker'), 'low')).toEqual({ ranks: ['Joker', '2', '3', '4'], tookJoker: false });
+    expect(ranksAfter(meld, card('Joker'), 'high')).toEqual({ ranks: ['2', '3', '4', 'Joker'], tookJoker: false });
+    expect(layOffCard(tableRun('Ace', '2', '3'), card('Joker'), 'low')).toBeNull();
+    expect(layOffCard(tableRun('Queen', 'King', 'Ace'), card('Joker'), 'high')).toBeNull();
+    expect(layOffCard(tableRun('5', '6', 'Joker'), card('Joker'), 'high')).toBeNull();
+  });
+
+  test('a joker at the low end of 2-3-4 is the Ace: "vagy a 2, vagy a király mellett"', () => {
+    const meld = { type: 'run', cards: [card('Joker'), ...run('hearts', '2', '3', '4')] };
+    expect(ranksAfter(meld, card('Ace', 'hearts'))).toEqual({ ranks: ['Ace', '2', '3', '4'], tookJoker: true });
+    expect(ranksAfter(meld, card('5', 'hearts'))).toEqual({ ranks: ['Joker', '2', '3', '4', '5'], tookJoker: false });
+  });
+
+  test('set: the fourth suit takes the joker from beside three natural cards', () => {
     const cards = [card('5', 'spades'), card('5', 'clubs'), card('5', 'diamonds'), card('Joker')];
-    const meld = { type: 'set', cards };
-    expect(canSwapJokerInMeld(meld, card('5', 'hearts'), cards[3].id)).toBe(true);
-    expect(canSwapJokerInMeld(meld, card('5', 'spades'), cards[3].id)).toBe(false);
-    expect(canSwapJokerInMeld(meld, card('6', 'hearts'), cards[3].id)).toBe(false);
+    expect(ranksAfter({ type: 'set', cards }, card('5', 'hearts'))).toEqual({ ranks: ['5', '5', '5', '5'], tookJoker: true });
+    expect(layOffCard({ type: 'set', cards }, card('5', 'spades'))).toBeNull();
+    expect(layOffCard({ type: 'set', cards }, card('6', 'hearts'))).toBeNull();
   });
 
-  test('"Három lapos csoportból nem vehető fel a dzsóker!"', () => {
+  test('"Három lapos csoportból nem vehető fel a dzsóker!": the third natural card is just added', () => {
     const cards = [card('5', 'spades'), card('5', 'clubs'), card('Joker')];
-    expect(canSwapJokerInMeld({ type: 'set', cards }, card('5', 'hearts'), cards[2].id)).toBe(false);
+    expect(ranksAfter({ type: 'set', cards }, card('5', 'hearts'))).toEqual({ ranks: ['5', '5', '5', 'Joker'], tookJoker: false });
   });
 
-  test('only a natural card can replace a joker, and only a joker can be replaced', () => {
-    const cards = run('hearts', '7', '8', 'Joker');
-    const meld = { type: 'run', cards };
-    expect(canSwapJokerInMeld(meld, card('Joker'), cards[2].id)).toBe(false);
-    expect(canSwapJokerInMeld(meld, card('9', 'hearts'), cards[0].id)).toBe(false);
+  test('set: a joker fills a set of three, but not a full set or one that has a joker', () => {
+    const three = [card('8', 'spades'), card('8', 'clubs'), card('8', 'hearts')];
+    expect(ranksAfter({ type: 'set', cards: three }, card('Joker'))).toEqual({ ranks: ['8', '8', '8', 'Joker'], tookJoker: false });
+    expect(layOffCard({ type: 'set', cards: [...three, card('8', 'diamonds')] }, card('Joker'))).toBeNull();
+    expect(layOffCard({ type: 'set', cards: [card('8', 'spades'), card('8', 'clubs'), card('Joker')] }, card('Joker'))).toBeNull();
   });
 });
 

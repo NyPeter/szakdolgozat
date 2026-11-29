@@ -53,9 +53,9 @@ const PRESETS = {
   },
 
   /**
-   * Joker swap. Table: [3♣ 3♦ 3♥ Joker], the player has already laid down.
-   * Hand: [3♠ 8♣ 9♣ 10♣ 7♠ 5♥], discard phase. Swap 3♠ for the joker, lay
-   * [8♣ Joker 10♣] (the joker must be used this turn), then discard.
+   * Taking the joker. Table: [3♣ 3♦ 3♥ Joker], the player has already laid down.
+   * Hand: [3♠ 8♣ 9♣ 10♣ 7♠ 5♥], discard phase. Lay off 3♠ onto the set: it takes
+   * the joker, which must be used this turn: lay [8♣ Joker 10♣], then discard.
    *
    * @param {object} gs - Game state.
    * @param {string} userId - The player on turn.

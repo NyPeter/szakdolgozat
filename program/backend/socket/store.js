@@ -23,9 +23,12 @@ function getRoomSettings(gameId) {
   return roomSettings.get(gameId) ?? { maxPlayers: 6, password: null };
 }
 
-// Copy of the game state taken at the start of the current turn: gameId -> gameState.
-// Used to roll a turn back (undo of a face-up draw, timeout with a half-finished turn).
+// Copies of the game state: gameId -> gameState. turnSnapshots: at the start of the
+// current turn, to roll the turn back (undo of a face-up draw, timeout with a
+// half-finished turn). drawSnapshots: right after the turn's draw, to take back the
+// turn's melds and szúrás while keeping the drawn card.
 const turnSnapshots = new Map();
+const drawSnapshots = new Map();
 
 /**
  * Stops the turn timer of a game, if it has one.
@@ -38,29 +41,61 @@ function clearTurnTimer(gameId) {
 }
 
 /**
- * Saves a deep copy of the game state as the start of the current turn.
+ * Saves a deep copy of the game state as the state after the current turn's draw.
+ *
+ * @param {number} gameId - Game id.
+ * @param {object} gs - Game state.
+ */
+function saveDrawSnapshot(gameId, gs) {
+  drawSnapshots.set(gameId, structuredClone(gs));
+}
+
+/**
+ * Saves a deep copy of the game state as the start of the current turn. It is
+ * also the state after the draw until there is a draw: the first player of a
+ * round starts without one.
  *
  * @param {number} gameId - Game id.
  * @param {object} gs - Game state.
  */
 function saveTurnSnapshot(gameId, gs) {
   turnSnapshots.set(gameId, structuredClone(gs));
+  saveDrawSnapshot(gameId, gs);
 }
 
 /**
- * Puts the state back to how it was when the turn started. The object itself is
- * kept (gameStates holds a reference to it), only its contents are replaced.
+ * Puts the state back to a saved copy. The object itself is kept (gameStates
+ * holds a reference to it), only its contents are replaced.
  *
+ * @param {Map} snapshots - turnSnapshots or drawSnapshots.
  * @param {number} gameId - Game id.
  * @param {object} gs - Game state to overwrite.
  * @returns {boolean} False when there is no snapshot.
  */
-function restoreTurnSnapshot(gameId, gs) {
-  const snapshot = turnSnapshots.get(gameId);
+function restoreSnapshot(snapshots, gameId, gs) {
+  const snapshot = snapshots.get(gameId);
   if (!snapshot) return false;
   Object.keys(gs).forEach((key) => { delete gs[key]; });
   Object.assign(gs, structuredClone(snapshot));
   return true;
+}
+
+/**
+ * @param {number} gameId - Game id.
+ * @param {object} gs - Game state to overwrite with the start of the turn.
+ * @returns {boolean} False when there is no snapshot.
+ */
+function restoreTurnSnapshot(gameId, gs) {
+  return restoreSnapshot(turnSnapshots, gameId, gs);
+}
+
+/**
+ * @param {number} gameId - Game id.
+ * @param {object} gs - Game state to overwrite with the state after the draw.
+ * @returns {boolean} False when there is no snapshot.
+ */
+function restoreDrawSnapshot(gameId, gs) {
+  return restoreSnapshot(drawSnapshots, gameId, gs);
 }
 
 /**
@@ -73,6 +108,7 @@ function clearGameMemory(gameId) {
   gameStates.delete(gameId);
   gameRoundData.delete(gameId);
   turnSnapshots.delete(gameId);
+  drawSnapshots.delete(gameId);
 }
 
 /**
@@ -115,7 +151,9 @@ module.exports = {
   getRoomSettings,
   clearTurnTimer,
   saveTurnSnapshot,
+  saveDrawSnapshot,
   restoreTurnSnapshot,
+  restoreDrawSnapshot,
   clearGameMemory,
   emitGameStateTo,
   emitGameState,

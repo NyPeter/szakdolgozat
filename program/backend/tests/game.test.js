@@ -1,5 +1,6 @@
 // Integration tests: a running game over Socket.IO — turns, drawing,
-// discarding, melds, lay-offs, joker swap, round end, surrender and chat.
+// discarding, melds, lay-offs and the joker, taking back, round end, timeouts,
+// surrender and chat.
 // Hands are set through the in-memory game state (store.gameStates), so each
 // test knows exactly which cards are in play.
 const msg = require('../utils/messages');
@@ -167,6 +168,48 @@ describe('laying down melds', () => {
       .toEqual({ error: msg.FIRST_MELD_MINIMUM(9) });
   });
 
+  test('the melds of a turn can be taken back, and the drawn card stays in the hand', async () => {
+    const game = await startGame(2);
+    const [, second] = game.players;
+    await passFirstTurn(game);
+    const run = [card('Ace', 'hearts'), card('King', 'hearts'), card('Queen', 'hearts')];
+    const tens = [card('10', 'clubs'), card('10', 'diamonds'), card('10', 'spades')];
+    const spare = card('2', 'clubs');
+    setHand(game, second, [...run, ...tens, spare]);
+    await emit(second.socket, 'game:draw', { source: 'deck' });
+    const afterDraw = ids(game.gs().hands[String(second.id)]).sort();
+
+    expect(await emit(second.socket, 'game:meld', { groups: [ids(run), ids(tens)] })).toEqual({ ok: true });
+    expect(await emit(second.socket, 'game:takeBack')).toEqual({ ok: true });
+
+    expect(game.gs().melds).toEqual([]);
+    expect(ids(game.gs().hands[String(second.id)]).sort()).toEqual(afterDraw);
+    expect(game.gs().hasFirstMeld[String(second.id)]).toBe(false);
+    expect(await emit(second.socket, 'game:takeBack')).toEqual({ error: msg.NOTHING_TO_UNDO });
+    expect(await emit(second.socket, 'game:discard', { cardId: spare.id })).toEqual({ ok: true });
+  });
+
+  test('a group can be checked before laying it down: its cards in order and its value', async () => {
+    const game = await startGame(2);
+    const [first, second] = game.players;
+    const run = [card('9', 'spades'), card('7', 'spades'), card('Joker')];
+    const king = card('King', 'clubs');
+    setHand(game, first, [...run, king, card('2', 'hearts')]);
+
+    const res = await emit(first.socket, 'game:checkGroup', { cardIds: ids(run) });
+    expect(res).toMatchObject({ ok: true, value: 24 }); // the joker counts as the 8
+    expect(res.cards.map((c) => c.rank)).toEqual(['7', 'Joker', '9']);
+
+    expect(await emit(first.socket, 'game:checkGroup', { cardIds: [run[0].id, run[1].id, king.id] }))
+      .toEqual({ error: msg.INVALID_MELD });
+    expect(await emit(first.socket, 'game:checkGroup', { cardIds: [run[0].id, run[1].id] }))
+      .toEqual({ error: msg.MELD_TOO_SHORT });
+    expect(await emit(second.socket, 'game:checkGroup', { cardIds: ids(run) }))
+      .toEqual({ error: msg.NOT_YOUR_TURN });
+    expect(game.gs().hands[String(first.id)]).toHaveLength(5);
+    expect(game.gs().melds).toEqual([]);
+  });
+
   test('a valid first meld goes on the table and leaves the hand', async () => {
     const game = await startGame(2);
     const [first, second] = game.players;
@@ -205,7 +248,7 @@ describe('laying down melds', () => {
   });
 });
 
-describe('lay-off (szúrás) and joker swap', () => {
+describe('lay-off (szúrás) and the joker', () => {
   // The first player has melded already (in an earlier turn) and holds `hand`;
   // the table has a 7-8-9 hearts run and a 5-5-5-joker set.
   const tableReady = async (hand) => {
@@ -250,19 +293,68 @@ describe('lay-off (szúrás) and joker swap', () => {
       .toEqual({ error: msg.LAY_OFF_BEFORE_FIRST_MELD });
   });
 
-  test('the joker is taken with the fourth five, and must be used before discarding', async () => {
+  test('laying off the fourth five takes the joker, which must be used before discarding', async () => {
     const five = card('5', 'hearts');
     const jacks = [card('Jack', 'clubs'), card('Jack', 'spades')];
     const spare = card('2', 'clubs');
     const { first, gs, set } = await tableReady([five, ...jacks, spare]);
     const jokerId = set[3].id;
 
-    expect(await emit(first.socket, 'game:jokerSwap', { meldId: 1, jokerId, naturalCardId: five.id })).toEqual({ ok: true });
+    expect(await emit(first.socket, 'game:layOff', { meldId: 1, cardId: five.id })).toEqual({ ok: true });
     expect(gs().melds[1].cards.map((c) => c.rank)).toEqual(['5', '5', '5', '5']);
+    expect(gs().hands[String(first.id)].some((c) => c.id === jokerId)).toBe(true);
     expect(await emit(first.socket, 'game:discard', { cardId: spare.id })).toEqual({ error: msg.USE_JOKER_FIRST });
 
     expect(await emit(first.socket, 'game:meld', { groups: [[...ids(jacks), jokerId]] })).toEqual({ ok: true });
     expect(await emit(first.socket, 'game:discard', { cardId: spare.id })).toEqual({ ok: true });
+  });
+
+  test('taking back the turn also takes back the szúrás and a taken joker', async () => {
+    const ten = card('10', 'hearts');
+    const five = card('5', 'hearts');
+    const game = await tableReady([ten, five, card('2', 'clubs'), card('King', 'clubs')]);
+    const { first, gs, set } = game;
+    // tableReady put the melds on the table after the turn began: this is the
+    // state that taking back returns to.
+    store.saveDrawSnapshot(game.gameId, gs());
+    const handBefore = ids(gs().hands[String(first.id)]).sort();
+
+    expect(await emit(first.socket, 'game:layOff', { meldId: 0, cardId: ten.id })).toEqual({ ok: true });
+    expect(await emit(first.socket, 'game:layOff', { meldId: 1, cardId: five.id })).toEqual({ ok: true });
+    expect(await emit(first.socket, 'game:takeBack')).toEqual({ ok: true });
+
+    expect(gs().melds[0].cards.map((c) => c.rank)).toEqual(['7', '8', '9']);
+    expect(ids(gs().melds[1].cards)).toEqual(ids(set));
+    expect(ids(gs().hands[String(first.id)]).sort()).toEqual(handBefore);
+    expect(gs().swappedJoker).toBeNull();
+  });
+
+  test('a joker goes to the chosen end of a run, and the card it stands for takes it back', async () => {
+    const joker = card('Joker');
+    const six = card('6', 'hearts');
+    const { first, gs } = await tableReady([joker, six, card('2', 'clubs'), card('King', 'clubs')]);
+
+    expect(await emit(first.socket, 'game:layOff', { meldId: 0, cardId: joker.id, end: 'low' })).toEqual({ ok: true });
+    expect(gs().melds[0].cards.map((c) => c.rank)).toEqual(['Joker', '7', '8', '9']);
+
+    expect(await emit(first.socket, 'game:layOff', { meldId: 0, cardId: six.id })).toEqual({ ok: true });
+    expect(gs().melds[0].cards.map((c) => c.rank)).toEqual(['6', '7', '8', '9']);
+    expect(gs().swappedJoker.id).toBe(joker.id);
+  });
+
+  test('cancelling the handolás bid puts a taken joker back on the table', async () => {
+    const five = card('5', 'hearts');
+    const { first, gs, set } = await tableReady([five, card('2', 'clubs'), card('King', 'clubs')]);
+    gs().firstMeldTurnPlayer = String(first.id);
+
+    await emit(first.socket, 'game:goOutFromHandBid');
+    expect(await emit(first.socket, 'game:layOff', { meldId: 1, cardId: five.id })).toEqual({ ok: true });
+    await emit(first.socket, 'game:goOutFromHandBid');
+
+    expect(gs().melds[1].cards.map((c) => c.id).sort()).toEqual(ids(set).sort());
+    expect(gs().hands[String(first.id)].map((c) => c.id)).toContain(five.id);
+    expect(gs().hands[String(first.id)].map((c) => c.id)).not.toContain(set[3].id);
+    expect(gs().swappedJoker).toBeNull();
   });
 });
 
@@ -306,6 +398,29 @@ describe('end of a round', () => {
     expect(next.players).toEqual([other.id, winner.id]);
     expect(next.hands[other.id]).toHaveLength(15);
   }, 15000);
+});
+
+describe('timeouts', () => {
+  test('a discard resets the timeout count, also the one that ends the round', async () => {
+    const game = await startGame(2);
+    const [first, second] = game.players;
+    const timeouts = store.gameRoundData.get(game.gameId).consecutiveTimeouts;
+
+    timeouts[String(first.id)] = 2;
+    await passFirstTurn(game);
+    expect(timeouts[String(first.id)]).toBe(0);
+
+    timeouts[String(second.id)] = 2;
+    await emit(second.socket, 'game:draw', { source: 'deck' });
+    const threes = [card('3', 'clubs'), card('3', 'diamonds'), card('3', 'hearts')];
+    const last = card('9', 'spades');
+    setHand(game, second, [...threes, last]);
+    await emit(second.socket, 'game:meld', { groups: [ids(threes)] });
+    const roundOver = waitFor(first.socket, 'game:roundOver');
+    expect(await emit(second.socket, 'game:discard', { cardId: last.id })).toEqual({ ok: true });
+    await roundOver;
+    expect(timeouts[String(second.id)]).toBe(0);
+  });
 });
 
 describe('surrender', () => {

@@ -16,7 +16,6 @@ module.exports = async (fastify) => {
     reply.send({ user: request.currentUser });
   });
 
-  // Finished games only: a waiting or running game has no result yet.
   fastify.get('/user/stats', { onRequest: [fastify.auth] }, async (request, reply) => {
     const user = request.currentUser;
     const [gamesPlayed, gamesWon] = await Promise.all([
