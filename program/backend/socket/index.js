@@ -2,8 +2,7 @@ const { verify } = require('jsonwebtoken');
 const { registerGameHandlers } = require('./gameManager');
 const msg = require('../utils/messages');
 const { loadCurrentUser } = require('../utils/currentUser');
-
-const secret = process.env.JWT_SECRET || 'secret';
+const secret = require('../utils/jwtSecret');
 
 /**
  * Sets up the Socket.IO server: token check on connect, then the event handlers.

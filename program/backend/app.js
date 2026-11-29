@@ -9,8 +9,10 @@ const fastifyIO = require('fastify-socket.io');
 const msg = require('./utils/messages');
 const { loadCurrentUser } = require('./utils/currentUser');
 const uploadsDir = require('./utils/uploadsDir');
+const secret = require('./utils/jwtSecret');
 
-const secret = process.env.JWT_SECRET || 'secret';
+// The only origin allowed to call the API and open the socket (both CORS settings below).
+const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
 
 /**
  * Builds the Fastify app with every plugin and route, without listening.
@@ -24,7 +26,7 @@ function buildApp({ logger = { level: 'info', file: 'fastify.log' } } = {}) {
   const fastify = Fastify({ logger });
 
   fastify.register(cors, {
-    origin: 'http://localhost:5173',
+    origin: frontendUrl,
   });
 
   fastify.register(multipart, {
@@ -71,7 +73,7 @@ function buildApp({ logger = { level: 'info', file: 'fastify.log' } } = {}) {
   });
 
   fastify.register(fastifyIO, {
-    cors: { origin: 'http://localhost:5173' },
+    cors: { origin: frontendUrl },
     transports: ['websocket'],
   });
 

@@ -5,6 +5,8 @@ import {
 import axios from 'axios';
 import { useNavigate } from 'react-router';
 
+const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+
 /**
  * @param {string|null} iso - End of a suspension or mute.
  * @returns {string} The date, or '–' when there is none or it has passed.
@@ -32,8 +34,6 @@ function ActionCell({
 }) {
   const [days, setDays] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
   const endpoint = `${api}/admin/user/${userId}/${field}`;
   const token = localStorage.getItem('accessToken');
@@ -115,7 +115,7 @@ export const Admin = () => {
       const token = localStorage.getItem('accessToken');
       const headers = { Authorization: `Bearer ${token}` };
       const params = name ? { name } : {};
-      const res = await axios.get(`http://localhost:4000/admin/users/${p}`, { headers, params });
+      const res = await axios.get(`${api}/admin/users/${p}`, { headers, params });
       setUsers(res.data.users);
       setPages(res.data.pages);
     } catch {

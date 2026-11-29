@@ -1,5 +1,7 @@
 import { io } from 'socket.io-client';
 
+const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+
 let socket = null;
 
 /**
@@ -9,7 +11,7 @@ export function connectSocket() {
   const token = localStorage.getItem('accessToken');
   if (!token) return;
 
-  socket = io('http://localhost:4000', {
+  socket = io(api, {
     auth: { token },
     transports: ['websocket'],
   });

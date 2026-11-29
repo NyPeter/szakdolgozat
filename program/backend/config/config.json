@@ -7,5 +7,10 @@
         "dialect": "sqlite",
         "storage": "database/test_database.sqlite",
         "logging": false
+    },
+    "production": {
+        "dialect": "sqlite",
+        "storage": "database/production.sqlite",
+        "logging": false
     }
 }
