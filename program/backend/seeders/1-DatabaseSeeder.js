@@ -10,9 +10,6 @@ module.exports = {
     const chats = [];
     const gameUsers = [];
 
-    // A user may be in only one waiting or started game.
-    const usersInUnfinishedGames = new Set();
-
     users.push({
       name: 'Admin User',
       email: 'admin@example.com',
@@ -37,63 +34,35 @@ module.exports = {
 
     const insertedUsers = await User.bulkCreate(users, { returning: true });
 
-    const statuses = [
-      ...Array(3).fill('waiting'),
-      ...Array(2).fill('started'),
-      ...Array(10).fill('finished'),
-    ];
-
-    for (const status of statuses) {
+    // Only finished games: server.js deletes waiting and started games at
+    // startup, so seeded ones would never show up in the app.
+    const gameParticipants = [];
+    for (let i = 0; i < 10; i++) {
       const owner = faker.helpers.arrayElement(insertedUsers);
-      if (status !== 'finished') {
-        usersInUnfinishedGames.add(owner);
-      }
+      const others = faker.helpers.arrayElements(
+        insertedUsers.filter((user) => user.id !== owner.id),
+        faker.number.int({ min: 1, max: 5 }),
+      );
+      const participants = [owner, ...others];
+      gameParticipants.push(participants);
       games.push({
-        status,
+        status: 'finished',
         ownerID: owner.id,
-        winnerID: status === 'finished' ? faker.helpers.arrayElement(insertedUsers).id : null,
+        winnerID: faker.helpers.arrayElement(participants).id,
       });
     }
 
     const insertedGames = await Game.bulkCreate(games, { returning: true });
 
-    const gameParticipantsMap = {};
-    for (const game of insertedGames) {
-      const isUnfinished = game.status !== 'finished';
-
-      const availableUsers = isUnfinished
-        ? insertedUsers.filter((user) => !usersInUnfinishedGames.has(user.id))
-        : insertedUsers;
-
-      const participantCount = faker.number.int({ min: 1, max: 5 });
-      const participants = faker.helpers.arrayElements(availableUsers, participantCount);
-      participants.unshift(insertedUsers.find((u) => u.id === game.ownerID));
-
-      gameParticipantsMap[game.id] = participants;
-
+    insertedGames.forEach((game, index) => {
+      const participants = gameParticipants[index];
       participants.forEach((user) => {
         gameUsers.push({
           gameID: game.id,
           userID: user.id,
           isSurrendered: false,
         });
-
-        if (isUnfinished) {
-          usersInUnfinishedGames.add(user.id);
-        }
       });
-
-      // The winner picked above was any user; it must be one of the players.
-      if (game.status === 'finished' && game.winnerID) {
-        const validWinner = faker.helpers.arrayElement(participants);
-        game.winnerID = validWinner.id;
-      }
-    }
-
-    await Promise.all(insertedGames.map((game) => game.save()));
-
-    for (const game of insertedGames) {
-      const participants = gameParticipantsMap[game.id];
       for (let i = 0; i < 20; i++) {
         chats.push({
           message: faker.lorem.sentence(),
@@ -101,7 +70,7 @@ module.exports = {
           gameID: game.id,
         });
       }
-    }
+    });
 
     await GameUser.bulkCreate(gameUsers);
     await Chat.bulkCreate(chats);
