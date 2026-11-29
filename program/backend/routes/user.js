@@ -1,8 +1,10 @@
 const fs = require('fs');
+const path = require('path');
 const db = require('../models');
+const uploadsDir = require('../utils/uploadsDir');
 
 const {
-  User, Game, GameUser, Chat, sequelize,
+  Game, GameUser, Chat, sequelize,
 } = db;
 const { Op } = db.Sequelize;
 const { describeUserError } = require('../utils/userErrors');
@@ -11,17 +13,22 @@ const { leaveWaitingRooms, getGameState } = require('../socket/lobbyHandlers');
 
 module.exports = async (fastify) => {
   fastify.get('/user', { onRequest: [fastify.auth] }, async (request, reply) => {
-    const user = await User.findByPk(request.user.id);
-    reply.send({ user });
+    reply.send({ user: request.currentUser });
+  });
+
+  // Finished games only: a waiting or running game has no result yet.
+  fastify.get('/user/stats', { onRequest: [fastify.auth] }, async (request, reply) => {
+    const user = request.currentUser;
+    const [gamesPlayed, gamesWon] = await Promise.all([
+      user.countGamesPlayed({ where: { status: 'finished' } }),
+      user.countGamesWon(),
+    ]);
+    reply.send({ gamesPlayed, gamesWon });
   });
 
   fastify.put('/user', { onRequest: [fastify.auth] }, async (request, reply) => {
-    const { id } = request.user;
     const { email, name } = request.body;
-    const user = await User.findByPk(id);
-    if (!user) {
-      return reply.status(404).send({ message: msg.USER_NOT_FOUND });
-    }
+    const user = request.currentUser;
     try {
       await user.update({
         name: name ?? user.name,
@@ -35,16 +42,12 @@ module.exports = async (fastify) => {
   });
 
   fastify.put('/user/password', { onRequest: [fastify.auth] }, async (request, reply) => {
-    const { id } = request.user;
     const { currentPassword, newPassword } = request.body;
-    const user = await User.findByPk(id);
-    if (!user) {
-      return reply.status(404).send({ message: msg.USER_NOT_FOUND });
-    }
+    const user = request.currentUser;
     if (!currentPassword || !newPassword) {
       return reply.status(400).send({ message: msg.PASSWORDS_REQUIRED });
     }
-    if (!user.comparePassword(currentPassword)) {
+    if (!(await user.comparePassword(currentPassword))) {
       return reply.status(401).send({ message: msg.WRONG_CURRENT_PASSWORD });
     }
     try {
@@ -57,14 +60,10 @@ module.exports = async (fastify) => {
   });
 
   fastify.delete('/user', { onRequest: [fastify.auth] }, async (request, reply) => {
-    const { id } = request.user;
     const { password } = request.body ?? {};
-
-    const user = await User.findByPk(id);
-    if (!user) {
-      return reply.status(404).send({ message: msg.USER_NOT_FOUND });
-    }
-    if (!password || !user.comparePassword(password)) {
+    const user = request.currentUser;
+    const { id } = user;
+    if (!password || !(await user.comparePassword(password))) {
       return reply.status(401).send({ message: msg.WRONG_PASSWORD });
     }
 
@@ -110,9 +109,9 @@ module.exports = async (fastify) => {
 
       // The account is gone; what follows is cleanup that must not undo it.
       try {
-        const files = await fs.promises.readdir('uploads');
+        const files = await fs.promises.readdir(uploadsDir);
         const avatar = files.find((f) => f.startsWith(`avatar_${id}.`));
-        if (avatar) await fs.promises.unlink(`uploads/${avatar}`);
+        if (avatar) await fs.promises.unlink(path.join(uploadsDir, avatar));
       } catch (err) {
         request.log.warn(err);
       }
@@ -144,20 +143,9 @@ module.exports = async (fastify) => {
       try {
         fileBuffer = await data.toBuffer();
       } catch (err) {
-        const tooLargeErrors = [
-          'FST_MULTIPART_FILE_TOO_LARGE',
-          'FST_MULTIPART_FIELD_TOO_LARGE',
-          'ERR_INVALID_ARG_TYPE',
-          'ERR_STREAM_PREMATURE_CLOSE',
-        ];
-
-        if (
-          tooLargeErrors.includes(err.code)
-          || (err.message && err.message.toLowerCase().includes('too large'))
-        ) {
+        if (err.code === 'FST_REQ_FILE_TOO_LARGE') {
           return reply.status(413).send({ message: msg.FILE_TOO_LARGE });
         }
-
         throw err;
       }
 
@@ -166,24 +154,23 @@ module.exports = async (fastify) => {
         return reply.status(400).send({ message: msg.INVALID_FILE_TYPE });
       }
 
-      await fs.promises.mkdir('uploads', { recursive: true });
+      await fs.promises.mkdir(uploadsDir, { recursive: true });
 
+      const user = request.currentUser;
       const ext = data.mimetype === 'image/png' ? 'png' : 'jpg';
-      const fileName = `avatar_${request.user.id}.${ext}`;
-      const filePath = `uploads/${fileName}`;
+      const fileName = `avatar_${user.id}.${ext}`;
 
       // The old avatar may have the other extension, so it is not overwritten.
-      const files = await fs.promises.readdir('uploads');
-      const oldAvatar = files.find((f) => f.startsWith(`avatar_${request.user.id}.`));
+      const files = await fs.promises.readdir(uploadsDir);
+      const oldAvatar = files.find((f) => f.startsWith(`avatar_${user.id}.`));
       if (oldAvatar) {
-        await fs.promises.unlink(`uploads/${oldAvatar}`);
+        await fs.promises.unlink(path.join(uploadsDir, oldAvatar));
       }
 
-      await fs.promises.writeFile(filePath, fileBuffer);
+      await fs.promises.writeFile(path.join(uploadsDir, fileName), fileBuffer);
 
-      const user = await User.findByPk(request.user.id);
       await user.update({
-        avatarURL: `/${filePath}`,
+        avatarURL: `/uploads/${fileName}`,
       });
 
       return reply.send({ avatarURL: user.avatarURL });

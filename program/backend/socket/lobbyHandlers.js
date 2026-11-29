@@ -6,6 +6,7 @@ const {
 
 const {
   roomSettings, gameStates, gameRoundData, leaveTimers, getRoomSettings, emitGameState,
+  emitGameStateTo,
 } = require('./store');
 
 const { initGameState } = require('./gameEngine');
@@ -163,6 +164,22 @@ async function leaveWaitingRooms(io, userId, exceptGameId = null) {
 }
 
 /**
+ * The user's seat in a running game they have not surrendered, if any.
+ *
+ * @param {number} userId - The user.
+ * @param {Array<object>} [gameInclude] - Extra includes for the game (e.g. its owner).
+ * @returns {Promise<object|null>} The GameUser row with its Game, or null.
+ */
+function findActiveSeat(userId, gameInclude = []) {
+  return GameUser.findOne({
+    where: { userID: userId, isSurrendered: false },
+    include: [{
+      model: Game, where: { status: 'started' }, required: true, include: gameInclude,
+    }],
+  });
+}
+
+/**
  * A tab in a room was closed or reloaded. The seat is kept for LEAVE_GRACE_MS,
  * and counts as taken for everything meanwhile; then the player is removed
  * unless one of their tabs is in the room again.
@@ -203,11 +220,7 @@ function registerLobbyHandlers(io, socket) {
     }
     creatingUsers.add(socket.user.id);
     try {
-      const activeGU = await GameUser.findOne({
-        where: { userID: socket.user.id, isSurrendered: false },
-        include: [{ model: Game, where: { status: 'started' }, required: true }],
-      });
-      if (activeGU) {
+      if (await findActiveSeat(socket.user.id)) {
         return callback({ error: msg.ACTIVE_GAME });
       }
 
@@ -257,7 +270,7 @@ function registerLobbyHandlers(io, socket) {
         socket.emit('game:joined', state);
         if (game.status === 'started') {
           const gs = gameStates.get(gameId);
-          if (gs) await emitGameState(io, gameId, gs);
+          if (gs) emitGameStateTo(socket, gs, gameRoundData.get(gameId));
         }
         return callback({ ok: true });
       }
@@ -275,17 +288,12 @@ function registerLobbyHandlers(io, socket) {
         socket.join(`game:${gameId}`);
         const state = await getGameState(gameId);
         socket.emit('game:joined', state);
-        io.to(`game:${gameId}`).emit('game:update', state);
         const gs = gameStates.get(gameId);
-        if (gs) await emitGameState(io, gameId, gs);
+        if (gs) emitGameStateTo(socket, gs, gameRoundData.get(gameId));
         return callback({ ok: true });
       }
 
-      const activeGU = await GameUser.findOne({
-        where: { userID: socket.user.id, isSurrendered: false },
-        include: [{ model: Game, where: { status: 'started' }, required: true }],
-      });
-      if (activeGU && activeGU.gameID !== gameId) {
+      if (await findActiveSeat(socket.user.id)) {
         return callback({ error: msg.ACTIVE_GAME });
       }
 
@@ -315,7 +323,7 @@ function registerLobbyHandlers(io, socket) {
       socket.join(`game:${gameId}`);
 
       const state = await getGameState(gameId);
-      io.to(`game:${gameId}`).emit('game:update', state);
+      socket.to(`game:${gameId}`).emit('game:update', state);
       socket.emit('game:joined', state);
 
       return callback({ ok: true, created });
@@ -440,5 +448,5 @@ function registerLobbyHandlers(io, socket) {
 }
 
 module.exports = {
-  registerLobbyHandlers, handleLeave, leaveWaitingRooms, getGameState,
+  registerLobbyHandlers, handleLeave, leaveWaitingRooms, findActiveSeat, getGameState,
 };

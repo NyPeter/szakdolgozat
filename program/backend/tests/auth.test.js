@@ -23,7 +23,7 @@ describe('POST /register', () => {
     const { token } = await server.register('bela');
     const stored = await db.User.findOne({ where: { name: 'bela' } });
     expect(stored.password).not.toBe(PASSWORD);
-    expect(stored.comparePassword(PASSWORD)).toBe(true);
+    expect(await stored.comparePassword(PASSWORD)).toBe(true);
 
     const me = await server.request('GET', '/user', { token });
     expect(me.body.user.password).toBeUndefined();

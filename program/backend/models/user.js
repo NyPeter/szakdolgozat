@@ -16,10 +16,10 @@ module.exports = (sequelize, DataTypes) => {
 
     /**
      * @param {string} password - Plain-text password to check.
-     * @returns {boolean} True when it matches the stored hash.
+     * @returns {Promise<boolean>} True when it matches the stored hash.
      */
     comparePassword(password) {
-      return bcrypt.compareSync(password, this.password);
+      return bcrypt.compare(password, this.password);
     }
 
     /**
@@ -77,17 +77,17 @@ module.exports = (sequelize, DataTypes) => {
     modelName: 'User',
     /* eslint-disable no-param-reassign -- a hook changes the instance before it is saved */
     hooks: {
-      beforeCreate: (user) => {
-        user.password = bcrypt.hashSync(user.password, 12);
+      beforeCreate: async (user) => {
+        user.password = await bcrypt.hash(user.password, 12);
       },
-      beforeBulkCreate: (users) => {
-        users.forEach((user) => {
-          user.password = bcrypt.hashSync(user.password, 12);
-        });
+      beforeBulkCreate: async (users) => {
+        await Promise.all(users.map(async (user) => {
+          user.password = await bcrypt.hash(user.password, 12);
+        }));
       },
-      beforeUpdate: (user) => {
+      beforeUpdate: async (user) => {
         if (user.changed('password')) {
-          user.password = bcrypt.hashSync(user.password, 12);
+          user.password = await bcrypt.hash(user.password, 12);
         }
       },
     },

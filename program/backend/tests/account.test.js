@@ -35,6 +35,25 @@ describe('profile', () => {
     expect(stored.email).toBe(`${user.name}-new@test.hu`);
   });
 
+  test('GET /user/stats counts finished games played and won', async () => {
+    const user = await newUser();
+    const other = await newUser();
+    const won = await db.Game.create({ status: 'finished', ownerID: user.id, winnerID: user.id });
+    const lost = await db.Game.create({ status: 'finished', ownerID: other.id, winnerID: other.id });
+    const running = await db.Game.create({ status: 'started', ownerID: user.id });
+    await db.GameUser.bulkCreate([
+      { gameID: won.id, userID: user.id }, { gameID: won.id, userID: other.id },
+      { gameID: lost.id, userID: user.id, isSurrendered: true },
+      { gameID: lost.id, userID: other.id },
+      { gameID: running.id, userID: user.id },
+    ]);
+    expect(await server.request('GET', '/user/stats', { token: user.token }))
+      .toEqual({ status: 200, body: { gamesPlayed: 2, gamesWon: 1 } });
+    const fresh = await newUser();
+    expect(await server.request('GET', '/user/stats', { token: fresh.token }))
+      .toEqual({ status: 200, body: { gamesPlayed: 0, gamesWon: 0 } });
+  });
+
   test('a name or email that is taken, or an invalid email, is refused', async () => {
     const a = await newUser();
     const b = await newUser();

@@ -49,7 +49,7 @@ describe('creating and joining a room', () => {
     expect(await emit(guest.socket, 'game:join', { gameId, password: null }))
       .toEqual({ ok: true, created: true });
     expect((await update).players.map((p) => p.id)).toEqual([owner.id, guest.id]);
-    expect(await playersOf(gameId)).toEqual([owner.id, guest.id]);
+    expect(await playersOf(gameId)).toEqual([owner.id, guest.id].sort((a, b) => a - b));
   });
 
   test('the room shows up in GET /games with its player count', async () => {
@@ -58,7 +58,7 @@ describe('creating and joining a room', () => {
     const res = await server.request('GET', '/games/1', { token: owner.token });
     expect(res.status).toBe(200);
     expect(res.body.rows).toContainEqual({
-      id: gameId, status: 'waiting', owner: owner.name, playerCount: 2, maxPlayers: 6, hasPassword: false,
+      id: gameId, owner: owner.name, playerCount: 2, maxPlayers: 6, hasPassword: false,
     });
   });
 
@@ -181,7 +181,7 @@ describe('reload grace period', () => {
     const reloaded = await server.connect(guest);
     expect(await emit(reloaded, 'game:join', { gameId, password: null })).toEqual({ ok: true, created: false });
     await sleep(GRACE + 200);
-    expect(await playersOf(gameId)).toEqual([owner.id, guest.id]);
+    expect(await playersOf(gameId)).toEqual([owner.id, guest.id].sort((a, b) => a - b));
   });
 
   test('during the grace period the seat still counts: the room stays full', async () => {

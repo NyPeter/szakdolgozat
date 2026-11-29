@@ -17,7 +17,7 @@ module.exports = async (fastify) => {
     if (user.suspendedUntil && new Date(user.suspendedUntil) > new Date()) {
       return reply.status(403).send({ message: msg.ACCOUNT_SUSPENDED(user.suspendedUntil) });
     }
-    if (user.comparePassword(password)) {
+    if (await user.comparePassword(password)) {
       const token = fastify.jwt.sign(user.toJSON());
       return reply.status(200).send({ token });
     }

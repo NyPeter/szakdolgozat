@@ -125,7 +125,8 @@ function waitFor(socket, event, timeout = 5000) {
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-// Seats in the database, for checking what the server stored.
+// Seats in the database, for checking what the server stored (sorted by id: users
+// registered in parallel do not get their ids in order).
 const playersOf = async (gameId) => (await db.GameUser.findAll({ where: { gameID: gameId } }))
   .map((s) => s.userID).sort((a, b) => a - b);
 const roomsOf = async (userId) => (await db.GameUser.findAll({ where: { userID: userId } }))

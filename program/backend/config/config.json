@@ -1,17 +1,11 @@
 {
     "development": {
         "storage": "database/database.sqlite",
-        "dialect": "sqlite",
-        "dialectOptions": {
-            "busyTimeout": 5000
-        }
+        "dialect": "sqlite"
     },
     "test": {
         "dialect": "sqlite",
         "storage": "database/test_database.sqlite",
-        "logging": false,
-        "dialectOptions": {
-            "busyTimeout": 5000
-        }
+        "logging": false
     }
 }

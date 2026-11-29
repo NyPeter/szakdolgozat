@@ -19,22 +19,38 @@ const { serverError } = require('../utils/serverError');
 const TURN_TIMEOUT_MS = 60_000;
 
 /**
+ * The checks every turn action starts with: the player is in a room, its game
+ * is running, and it is their turn.
+ *
+ * @param {object} socket - The acting player's socket.
+ * @returns {object} `{ gameRoomId, gs, userId }`, or `{ error }` when refused.
+ */
+function turnContext(socket) {
+  const { gameRoomId } = socket;
+  if (!gameRoomId) return { error: msg.NOT_IN_ROOM };
+  const gs = gameStates.get(gameRoomId);
+  if (!gs) return { error: msg.GAME_NOT_STARTED };
+  const userId = String(socket.user.id);
+  if (String(gs.players[gs.turnIndex]) !== userId) return { error: msg.NOT_YOUR_TURN };
+  return { gameRoomId, gs, userId };
+}
+
+/**
  * Moves the turn to the next player who has not surrendered.
  *
  * @param {object} gs - Game state.
- * @param {Array<string>} [surrendered] - Ids of surrendered players.
+ * @param {Array<string>} surrendered - Ids of surrendered players.
  */
 function advanceTurn(gs, surrendered) {
-  const s = surrendered ?? [];
   let next = (gs.turnIndex + 1) % gs.players.length;
   let safety = 0;
-  while (s.includes(String(gs.players[next])) && safety < gs.players.length) {
+  while (surrendered.includes(String(gs.players[next])) && safety < gs.players.length) {
     next = (next + 1) % gs.players.length;
     safety += 1;
   }
   // The free first draw round normally closes when the player at index 0 draws.
   // If that player has surrendered, close it when the turn order wraps instead.
-  if (gs.isFirstTurn && next <= gs.turnIndex && s.includes(String(gs.players[0]))) {
+  if (gs.isFirstTurn && next <= gs.turnIndex && surrendered.includes(String(gs.players[0]))) {
     gs.isFirstTurn = false;
   }
   gs.turnIndex = next;
@@ -47,7 +63,7 @@ function advanceTurn(gs, surrendered) {
  *
  * @param {object} gs - Game state.
  * @param {string} userId - The player whose turn ended.
- * @param {Array<string>} [surrendered] - Ids of surrendered players.
+ * @param {Array<string>} surrendered - Ids of surrendered players.
  */
 function endTurn(gs, userId, surrendered) {
   advanceTurn(gs, surrendered);
@@ -74,7 +90,7 @@ function drawFromDeck(gs, userId) {
   if (gs.drawPile.length === 0) {
     if (gs.discardPile.length <= 1) return null;
     const top = gs.discardPile.pop();
-    gs.drawPile = shuffle([...gs.discardPile]);
+    gs.drawPile = shuffle(gs.discardPile);
     gs.discardPile = [top];
   }
   const card = gs.drawPile.pop();
@@ -132,7 +148,6 @@ async function handleTimeout(io, gameId) {
   const gs = gameStates.get(gameId);
   if (!gs) return;
   const rd = gameRoundData.get(gameId);
-  if (!rd) return;
 
   const userId = String(gs.players[gs.turnIndex]);
   rd.consecutiveTimeouts[userId] = (rd.consecutiveTimeouts[userId] || 0) + 1;
@@ -185,7 +200,7 @@ async function handleTimeout(io, gameId) {
 async function handleSurrender(io, gameRoomId, userId) {
   const gs = gameStates.get(gameRoomId);
   const rd = gameRoundData.get(gameRoomId);
-  if (!gs || !rd) return;
+  if (!gs) return;
 
   const strId = String(userId);
   if (!rd.surrenderedPlayers.includes(strId)) {
@@ -291,7 +306,7 @@ async function handleRoundEnd(io, gameRoomId, gs, roundWinnerId) {
 
     rd.round += 1;
     const activePlayers = rd.playerIds.filter(
-      (id) => !(rd.surrenderedPlayers ?? []).includes(String(id)),
+      (id) => !rd.surrenderedPlayers.includes(String(id)),
     );
     const nextGs = initGameState(activePlayers, rd.round);
     gameStates.set(gameRoomId, nextGs);
@@ -315,18 +330,10 @@ async function handleRoundEnd(io, gameRoomId, gs, roundWinnerId) {
 function registerInGameHandlers(io, socket) {
   socket.on('game:draw', async ({ source }, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'draw') return callback({ error: msg.ALREADY_DRAWN });
-
-      const userId = String(socket.user.id);
 
       if (source === 'deck') {
         if (!drawFromDeck(gs, userId)) return callback({ error: msg.DECK_EMPTY });
@@ -370,18 +377,13 @@ function registerInGameHandlers(io, socket) {
   // player's hand. This does NOT end the turn — the player must still discard.
   socket.on('game:exchangeSwapCard', async ({ giveCardId }, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
       if (!gs.swapCard) return callback({ error: msg.NO_SWAP_CARD });
       if (!gs.isFirstTurn) return callback({ error: msg.SWAP_CARD_EXCHANGE_FIRST_ROUND_ONLY });
 
-      const userId = String(socket.user.id);
       if (gs.hasFirstMeld[userId]) {
         return callback({ error: msg.SWAP_CARD_AFTER_FIRST_MELD });
       }
@@ -403,18 +405,11 @@ function registerInGameHandlers(io, socket) {
 
   socket.on('game:discard', async ({ cardId }, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
 
-      const userId = String(socket.user.id);
       const hand = gs.hands[userId];
 
       const cardIndex = hand.findIndex((c) => c.id === cardId);
@@ -452,9 +447,9 @@ function registerInGameHandlers(io, socket) {
 
       // Only timeouts in a row count towards the automatic surrender.
       const rd = gameRoundData.get(gameRoomId);
-      if (rd?.consecutiveTimeouts) rd.consecutiveTimeouts[userId] = 0;
+      rd.consecutiveTimeouts[userId] = 0;
 
-      endTurn(gs, userId, rd?.surrenderedPlayers);
+      endTurn(gs, userId, rd.surrenderedPlayers);
 
       startTurnTimer(io, gameRoomId);
       await emitGameState(io, gameRoomId, gs);
@@ -467,16 +462,11 @@ function registerInGameHandlers(io, socket) {
   // Lays one or more groups at once (all or none). Payload: { groups: [[cardId, ...], ...] }
   socket.on('game:meld', async ({ groups }, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
 
-      const userId = String(socket.user.id);
       const hand = gs.hands[userId];
 
       if (!Array.isArray(groups) || groups.length === 0) {
@@ -563,16 +553,10 @@ function registerInGameHandlers(io, socket) {
   // Szúrás: one card from the hand onto a table meld. Payload: { meldId, cardId }
   socket.on('game:layOff', async ({ meldId, cardId }, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
-
-      const userId = String(socket.user.id);
 
       if (!gs.hasFirstMeld[userId]) {
         return callback({ error: msg.LAY_OFF_BEFORE_FIRST_MELD });
@@ -629,16 +613,10 @@ function registerInGameHandlers(io, socket) {
   //              pre-bid state. The player can then just discard normally.
   socket.on('game:goOutFromHandBid', async (_, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
-
-      const userId = String(socket.user.id);
 
       if (gs.firstMeldTurnPlayer !== userId) {
         return callback({ error: msg.GO_OUT_FROM_HAND_ONLY_FIRST_MELD_TURN });
@@ -674,16 +652,11 @@ function registerInGameHandlers(io, socket) {
   // Payload: { meldId, jokerId, naturalCardId }
   socket.on('game:jokerSwap', async ({ meldId, jokerId, naturalCardId }, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       if (gs.phase !== 'discard') return callback({ error: msg.MUST_DRAW_FIRST });
 
-      const userId = String(socket.user.id);
       if (!gs.hasFirstMeld[userId]) {
         return callback({ error: msg.JOKER_SWAP_BEFORE_FIRST_MELD });
       }
@@ -726,13 +699,9 @@ function registerInGameHandlers(io, socket) {
   // Returns the card and reverts to draw phase — no replacement card is issued.
   socket.on('game:undoDraw', async (_, callback) => {
     try {
-      const { gameRoomId } = socket;
-      if (!gameRoomId) return callback({ error: msg.NOT_IN_ROOM });
-      const gs = gameStates.get(gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      if (String(gs.players[gs.turnIndex]) !== String(socket.user.id)) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs } = ctx;
 
       // Only a face-up draw can be taken back; a card from the deck is hidden
       // information the player has already seen.
@@ -770,19 +739,16 @@ function registerInGameHandlers(io, socket) {
     // eslint-disable-next-line global-require -- loaded only outside production
     const DEV_PRESETS = require('./devPresets');
     socket.on('game:devPreset', ({ preset }, callback) => {
-      const gs = gameStates.get(socket.gameRoomId);
-      if (!gs) return callback({ error: msg.GAME_NOT_STARTED });
-      const userId = String(socket.user.id);
-      if (String(gs.players[gs.turnIndex]) !== userId) {
-        return callback({ error: msg.NOT_YOUR_TURN });
-      }
+      const ctx = turnContext(socket);
+      if (ctx.error) return callback({ error: ctx.error });
+      const { gameRoomId, gs, userId } = ctx;
       const fn = DEV_PRESETS[preset];
       if (!fn) {
         return callback({ error: msg.UNKNOWN_PRESET(preset, Object.keys(DEV_PRESETS).join(', ')) });
       }
       fn(gs, userId);
-      saveTurnSnapshot(socket.gameRoomId, gs);
-      emitGameState(io, socket.gameRoomId, gs);
+      saveTurnSnapshot(gameRoomId, gs);
+      emitGameState(io, gameRoomId, gs);
       return callback({ ok: true, preset });
     });
   }

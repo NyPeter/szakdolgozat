@@ -6,6 +6,17 @@
 
 // Index 0 = '2', index 12 = 'Ace'. In A-2-3 runs the Ace is treated as index -1.
 const RANK_ORDER = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen', 'King', 'Ace'];
+const SUIT_ORDER = ['clubs', 'diamonds', 'hearts', 'spades'];
+
+/**
+ * @param {string} rank - A natural card's rank.
+ * @returns {number} Its points: the number, J/Q/K 10, Ace 11.
+ */
+function cardValue(rank) {
+  if (rank === 'Jack' || rank === 'Queen' || rank === 'King') return 10;
+  if (rank === 'Ace') return 11;
+  return parseInt(rank, 10);
+}
 
 /**
  * Builds an unshuffled deck: 2 packs for 2-4 players, 3 packs for 5-6,
@@ -16,19 +27,11 @@ const RANK_ORDER = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen
  */
 function createDeck(playerCount) {
   const deckCount = playerCount < 5 ? 2 : 3;
-  const suits = ['clubs', 'diamonds', 'hearts', 'spades'];
-  const ranks = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen', 'King', 'Ace'];
   const deck = [];
   for (let i = 0; i < deckCount; i++) {
-    for (const suit of suits) {
-      for (const rank of ranks) {
-        if (rank === 'Jack' || rank === 'Queen' || rank === 'King') {
-          deck.push({ id: deck.length, suit, rank, value: 10 });
-        } else if (rank === 'Ace') {
-          deck.push({ id: deck.length, suit, rank, value: 11 });
-        } else {
-          deck.push({ id: deck.length, suit, rank, value: parseInt(rank, 10) });
-        }
+    for (const suit of SUIT_ORDER) {
+      for (const rank of RANK_ORDER) {
+        deck.push({ id: deck.length, suit, rank, value: cardValue(rank) });
       }
     }
   }
@@ -270,8 +273,6 @@ function isValidMeld(cards) {
   return isValidSet(cards) || isValidRun(cards);
 }
 
-const SUIT_ORDER = ['clubs', 'diamonds', 'hearts', 'spades'];
-
 /**
  * Orders a meld for display.
  * Set: by suit (clubs, diamonds, hearts, spades), the joker last.
@@ -361,12 +362,7 @@ function meldValueForMinimum(cards) {
       if (max < hi) candidates.push(max + 1);
     }
 
-    const indexToValue = (idx) => {
-      if (idx === -1 || idx === 12) return 11;
-      const rank = RANK_ORDER[idx];
-      if (rank === 'Jack' || rank === 'Queen' || rank === 'King') return 10;
-      return parseInt(rank, 10);
-    };
+    const indexToValue = (idx) => (idx === -1 ? 11 : cardValue(RANK_ORDER[idx]));
 
     return candidates.length > 0 ? Math.max(...candidates.map(indexToValue)) : 0;
   };
@@ -433,8 +429,7 @@ function calculateRoundScores(gs, winnerId, isGoOutFromHand, isGoOutFromHandWith
       if (neverLaid) {
         scores[strId] = doubles ? 200 : 100;
       } else {
-        const hand = gs.hands[strId] || [];
-        const handValue = hand.reduce((sum, c) => sum + c.value, 0);
+        const handValue = gs.hands[strId].reduce((sum, c) => sum + c.value, 0);
         scores[strId] = doubles ? handValue * 2 : handValue;
       }
     }

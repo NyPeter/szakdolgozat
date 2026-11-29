@@ -8,6 +8,7 @@ const cors = require('@fastify/cors');
 const fastifyIO = require('fastify-socket.io');
 const msg = require('./utils/messages');
 const { loadCurrentUser } = require('./utils/currentUser');
+const uploadsDir = require('./utils/uploadsDir');
 
 const secret = process.env.JWT_SECRET || 'secret';
 
@@ -33,7 +34,7 @@ function buildApp({ logger = { level: 'info', file: 'fastify.log' } } = {}) {
   });
 
   fastify.register(fastifyStatic, {
-    root: join(__dirname, 'uploads'),
+    root: uploadsDir,
     prefix: '/uploads/',
   });
 

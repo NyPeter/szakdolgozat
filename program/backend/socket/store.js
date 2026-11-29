@@ -76,8 +76,24 @@ function clearGameMemory(gameId) {
 }
 
 /**
- * Sends every player in the room their own view of the game state
+ * Sends one socket its player's view of the game state
  * (own hand visible, the others' hands as card counts).
+ *
+ * @param {object} socket - The player's socket.
+ * @param {object} gs - Game state.
+ * @param {object} [rd] - Round data (scores, surrendered players).
+ */
+function emitGameStateTo(socket, gs, rd) {
+  const view = getPlayerView(gs, socket.user.id);
+  if (rd) {
+    view.scores = rd.scores;
+    view.surrenderedPlayers = rd.surrenderedPlayers;
+  }
+  socket.emit('game:state', view);
+}
+
+/**
+ * Sends every player in the room their own view of the game state.
  *
  * @param {object} io - Socket.IO server.
  * @param {number} gameId - Game id.
@@ -87,14 +103,7 @@ function clearGameMemory(gameId) {
 async function emitGameState(io, gameId, gs) {
   const rd = gameRoundData.get(gameId);
   const sockets = await io.in(`game:${gameId}`).fetchSockets();
-  sockets.forEach((s) => {
-    const view = getPlayerView(gs, s.user.id);
-    if (rd) {
-      view.scores = rd.scores;
-      view.surrenderedPlayers = rd.surrenderedPlayers ?? [];
-    }
-    s.emit('game:state', view);
-  });
+  sockets.forEach((s) => emitGameStateTo(s, gs, rd));
 }
 
 module.exports = {
@@ -108,5 +117,6 @@ module.exports = {
   saveTurnSnapshot,
   restoreTurnSnapshot,
   clearGameMemory,
+  emitGameStateTo,
   emitGameState,
 };
