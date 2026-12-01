@@ -66,6 +66,11 @@ module.exports = async (fastify) => {
     }
 
     await target.update({ [field]: date });
+
+    if (field === 'suspendedUntil' && date) {
+      const sockets = (await fastify.io.fetchSockets()).filter((s) => s.user.id === targetId);
+      sockets.forEach((s) => s.disconnect(true));
+    }
     return reply.send({ ok: true });
   }
 

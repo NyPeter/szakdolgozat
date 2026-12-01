@@ -186,6 +186,24 @@ describe('admin routes', () => {
     expect((await server.request('GET', '/user', { token: user.token })).status).toBe(200);
   });
 
+  test('suspending closes the open connections of the user, and only theirs', async () => {
+    const user = await newUser();
+    const other = await newUser();
+    const tabs = [await server.connect(user), await server.connect(user)];
+    const otherSocket = await server.connect(other);
+    const closed = Promise.all(tabs.map((tab) => waitFor(tab, 'disconnect')));
+
+    const suspend = (days) => server.request('PUT', `/admin/user/${user.id}/suspend`, { token: admin.token, body: { days } });
+    await suspend(1);
+    expect(await closed).toEqual(['io server disconnect', 'io server disconnect']);
+    expect(otherSocket.connected).toBe(true);
+
+    await suspend(0);
+    const back = await server.connect(user);
+    await suspend(0);
+    expect((await emit(back, 'game:create')).ok).toBe(true);
+  });
+
   test('muting stops the chat', async () => {
     const user = await newUser();
     const socket = await server.connect(user);

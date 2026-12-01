@@ -1,11 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Button, Container } from 'react-bootstrap';
-import { Link } from 'react-router';
-import axios from 'axios';
+import { Alert, Button, Container } from 'react-bootstrap';
+import { Link, useLocation } from 'react-router';
+import { checkSession } from '../../session';
 import { disconnectSocket } from '../../socket';
 import './Menu.css';
-
-const api = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 /**
  * The main menu: login and registration, or the pages for logged-in users.
@@ -16,13 +14,18 @@ export const Menu = () => {
   const [token, setToken] = useState(() => localStorage.getItem('accessToken'));
   const isLoggedIn = !!token;
   const [isAdmin, setIsAdmin] = useState(false);
+  const location = useLocation();
+  const [message, setMessage] = useState(location.state?.message);
 
   useEffect(() => {
     if (!token) return;
-    axios
-      .get(`${api}/user`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => setIsAdmin(!!res.data.user?.isAdmin))
-      .catch(() => {});
+    checkSession().then((session) => {
+      if (session.ended) {
+        setToken(null);
+        setMessage(session.message);
+      }
+      setIsAdmin(!!session.user?.isAdmin);
+    });
   }, [token]);
 
   const logOut = () => {
@@ -38,7 +41,12 @@ export const Menu = () => {
 
       {!isLoggedIn && (
         <>
-          <Button as={Link} to="/Login" variant="success" className="menu-button">
+          {message && (
+            <Alert variant="danger" dismissible onClose={() => setMessage(null)}>
+              {message}
+            </Alert>
+          )}
+          <Button as={Link} to="/Login"variant="success" className="menu-button">
             Belépés
           </Button>
           <Button as={Link} to="/Register" variant="success" className="menu-button">

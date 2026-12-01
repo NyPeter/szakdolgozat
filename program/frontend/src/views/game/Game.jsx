@@ -60,7 +60,7 @@ export const Game = () => {
     const token = localStorage.getItem('accessToken');
     axios.get(`${api}/user`, { headers: { Authorization: `Bearer ${token}` } })
       .then(({ data }) => setUserId(data.user.id))
-      .catch(() => navigate('/Login'));
+      .catch(() => navigate('/'));
   }, [navigate]);
 
   useEffect(() => {

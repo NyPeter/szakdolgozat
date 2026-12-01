@@ -22,7 +22,7 @@ export function connectSocket() {
 }
 
 /**
- * Closes the shared connection (logout, account deletion).
+ * Closes the shared connection (logout, ended session).
  */
 export function disconnectSocket() {
   if (socket) {
